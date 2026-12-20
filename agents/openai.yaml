@@ -1,6 +1,6 @@
 interface:
   display_name: "Evo (进化论 · ToE)"
-  short_description: "显式指令对齐编译器：将直觉白话及状态/立项/体检/运维/移交/收口预置场景编译为锁死契约的自包含指令，并支持会话挖矿进化与规则去重"
+  short_description: "显式编译白话与六大预置，默认确认。$evo turbo 仅直通合格的本地可逆自由需求，ops 专用于只读巡检排障。支持会话挖矿与规则去重。"
   default_prompt: "Use $evo to align my plain-language request against the canonical lexicon, compile a self-contained executable directive, and ask for my confirmation before acting."
 
 policy:
