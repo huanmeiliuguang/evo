@@ -11,7 +11,7 @@ description: Explicit prompt compiler and personal engineering vocabulary evolut
 
 - **模式 A（默认）：指令对齐编译（`$evo <白话需求>`）** → 严格只读执行第 2 节四步规程，**严禁直接修改业务文件**。
 - **模式 B：生命周期与运维预置（`$evo status|kickoff|checkup|ops|handoff|closeout` 或 `状态|初始化|体检|运维|移交|收口`）** → 按需单点读 [references/lifecycle-presets.md](references/lifecycle-presets.md)，先只读出固定诊断单，再编译下一步自包含指令并停在确认门。
-- **模式 C：初始化与挖矿（`$evo init` / `$evo mine [--since YYYY-MM-DD]`）** → 读 [references/init-and-mining-guide.md](references/init-and-mining-guide.md)，运行 `python3 scripts/mine_human_dialogues.py` 提纯真人原话建库。
+- **模式 C：初始化与挖矿（`$evo init` / `$evo mine [--full | --since YYYY-MM-DD]`）** → 读 [references/init-and-mining-guide.md](references/init-and-mining-guide.md)，支持一键建私库骨架（`--init`）、默认极速首矿（`quick_start_pack.md`）与全量分片深挖。
 - **模式 D：单条进化收录（`$evo learn <新坑或真词>` / `$evo 收录`）** → 先 `rg` 查重（同机制仅并入原词条触发列，**同义合并优先于新增**）；新机制写入词典源并跑 `node scripts/build_index.mjs` 重编索引。
 - **模式 E：规则去重审计（`$evo rules-audit`）** → 读 [references/rule-adaptation-guide.md](references/rule-adaptation-guide.md)，只读扫描全局规则与项目 `AGENTS.md` 重复项并出瘦身 Diff 预览。
 

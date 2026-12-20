@@ -3,12 +3,14 @@
 Evo (Theory of Evolution / ToE) — Local Pure-Human Dialogue & Rework-Loop Miner.
 
 Zero external dependencies (Python 3.9+ stdlib only). Runs 100% offline.
-Scans local AI coding assistant session logs (Claude Code, Codex, Gemini/Antigravity, Pi),
+Scans local AI coding assistant session logs (Claude Code, Codex, Gemini/Antigravity, Pi,
+Cursor, Cline, Roo Code) and optional Git rework commit histories (`--git-repos`),
 strips machine-dispatched subagent task specs and tool dumps, scrubs secrets/PII/usernames,
 and outputs:
-  1. pure_human_shards/human_shard_XX.txt (<=38 KB & <=740 lines each for zero-truncation LLM reads)
-  2. rework_loops.json (multi-turn human correction/tug-of-war slices)
-  3. phrase_stats.json (high-frequency human command & pain-point statistics)
+  1. quick_start_pack.md (<=30 KB single-file Quick-Start digest for 2-minute Day-0 onboarding)
+  2. pure_human_shards/human_shard_XX.txt (<=38 KB & <=740 lines each for full deep mining)
+  3. rework_loops.json (multi-turn human correction/tug-of-war slices)
+  4. phrase_stats.json & optional git_rework_signals.json
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ import os
 import pathlib
 import re
 import socket
+import subprocess
 from typing import Iterable
 
 MACHINE_NOISE_PREFIXES = (
@@ -37,7 +40,9 @@ MACHINE_NOISE_PREFIXES = (
 )
 
 REJECTION_CUES = re.compile(
-    r"(不对|不是这个意思|太复杂|重来|改坏了|没看懂|还是有问题|不要这样|过度工程|卡片太大|AI味|漂移|没对齐|先找根因|为什么没|不能卡死)"
+    r"(不对|不是这个意思|太复杂|重来|改坏了|没看懂|还是有问题|不要这样|过度工程|卡片太大|AI味|漂移|没对齐|先找根因|为什么没|不能卡死"
+    r"|not what i|too complex|over-?engineer|broke|still broken|wrong|revert|don't do|confused|root cause)",
+    re.IGNORECASE,
 )
 
 SECRET_PATTERNS = [
@@ -105,34 +110,154 @@ def extract_user_text_from_obj(obj: dict) -> str | None:
 
 def iter_default_roots() -> list[tuple[str, pathlib.Path]]:
     home = pathlib.Path.home()
-    candidates = [
+    candidates: list[tuple[str, pathlib.Path]] = [
         ("claude", home / ".claude/projects"),
         ("codex", home / ".codex/sessions"),
         ("agy", home / ".gemini/antigravity/brain"),
         ("pi", home / ".pi/agent/sessions"),
+        ("cursor", home / ".cursor/projects"),
     ]
+    appdata = pathlib.Path(os.environ["APPDATA"]) if os.environ.get("APPDATA") else None
+    gs_bases = [
+        home / "Library/Application Support/Code/User/globalStorage",
+        home / "Library/Application Support/Cursor/User/globalStorage",
+        home / ".config/Code/User/globalStorage",
+        home / ".config/Cursor/User/globalStorage",
+    ]
+    if appdata:
+        gs_bases.extend([appdata / "Code/User/globalStorage", appdata / "Cursor/User/globalStorage"])
+    for gs in gs_bases:
+        candidates.append(("cline", gs / "saoudrizwan.claude-dev/tasks"))
+        candidates.append(("roo-code", gs / "rooveterinaryinc.roo-cline/tasks"))
     return [(agent, p) for agent, p in candidates if p.exists()]
 
 
-def iter_jsonl_files(roots: Iterable[tuple[str, pathlib.Path]], since_ts: float | None):
+def iter_session_files(roots: Iterable[tuple[str, pathlib.Path]], since_ts: float | None):
+    seen_files: set[pathlib.Path] = set()
     for agent, root in roots:
-        for fp in root.rglob("*.jsonl"):
-            if "transcript_full.jsonl" in fp.name or "subagents" in fp.parts:
-                continue
-            try:
-                st = fp.stat()
-            except OSError:
-                continue
-            if since_ts and st.st_mtime < since_ts:
-                continue
-            yield agent, fp, st.st_mtime
+        patterns = ("*.jsonl", "api_conversation_history.json", "ui_messages.json")
+        for pat in patterns:
+            for fp in root.rglob(pat):
+                if fp in seen_files or "transcript_full.jsonl" in fp.name or "subagents" in fp.parts:
+                    continue
+                seen_files.add(fp)
+                try:
+                    st = fp.stat()
+                except OSError:
+                    continue
+                if since_ts and st.st_mtime < since_ts:
+                    continue
+                yield agent, fp, st.st_mtime
+
+
+def read_objects_from_session_file(fp: pathlib.Path) -> Iterable[dict]:
+    if fp.suffix == ".json":
+        try:
+            data = json.loads(fp.read_text(encoding="utf-8", errors="ignore"))
+        except (OSError, json.JSONDecodeError):
+            return
+        if isinstance(data, list):
+            for item in data:
+                if isinstance(item, dict):
+                    if "text" in item and item.get("say") == "user_feedback":
+                        yield {"role": "user", "content": str(item["text"])}
+                    else:
+                        yield item
+        return
+
+    try:
+        with fp.open("r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                line = line.strip()
+                if not line.startswith("{"):
+                    continue
+                try:
+                    obj = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(obj, dict):
+                    yield obj
+    except OSError:
+        return
+
+
+def discover_git_repos(paths: Iterable[str], max_depth: int = 3) -> list[pathlib.Path]:
+    repos: list[pathlib.Path] = []
+    seen: set[pathlib.Path] = set()
+
+    def walk(cur: pathlib.Path, depth: int) -> None:
+        if depth > max_depth or not cur.is_dir():
+            return
+        if (cur / ".git").exists():
+            real = cur.resolve()
+            if real not in seen:
+                seen.add(real)
+                repos.append(real)
+            return
+        if depth == max_depth:
+            return
+        try:
+            for child in cur.iterdir():
+                if child.is_dir() and not child.name.startswith(".") and child.name != "node_modules":
+                    walk(child, depth + 1)
+        except OSError:
+            return
+
+    for raw in paths:
+        p = pathlib.Path(raw).expanduser()
+        if p.exists():
+            walk(p, 0)
+    return repos
+
+
+def mine_git_rework(repo_roots: list[pathlib.Path], since: str | None, scrub) -> list[dict]:
+    rework_re = re.compile(r"\b(fix|revert|hotfix|bug|broken|regression|race|leak|drift)\b|(修复|回滚|修补|漏|错|崩|死锁|漂移)", re.I)
+    signals: list[dict] = []
+    for repo in repo_roots:
+        cmd = ["git", "-C", str(repo), "log", "-n", "300", "--no-merges", "--date=short", "--pretty=format:__COMMIT__%ad|%s", "--name-only"]
+        if since:
+            cmd.insert(5, f"--since={since}")
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if res.returncode != 0 or not res.stdout.strip():
+            continue
+        file_churn: collections.Counter[str] = collections.Counter()
+        fix_commits: list[str] = []
+        in_fix = False
+        for ln in res.stdout.splitlines():
+            if ln.startswith("__COMMIT__"):
+                meta = ln[len("__COMMIT__") :]
+                date_part, _, subj = meta.partition("|")
+                clean_subj = scrub(subj)
+                in_fix = bool(rework_re.search(clean_subj))
+                if in_fix and len(fix_commits) < 25:
+                    fix_commits.append(f"({date_part}) {clean_subj}")
+            elif in_fix and ln.strip():
+                file_churn[scrub(ln.strip())] += 1
+        if fix_commits:
+            signals.append(
+                {
+                    "repo": scrub(repo.name),
+                    "rework_commit_samples": fix_commits[:15],
+                    "high_churn_files": file_churn.most_common(10),
+                }
+            )
+    return signals
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Mine pure human prompts & rework loops from local AI sessions.")
     parser.add_argument("--out", required=True, help="Output directory for sanitized shards and stats.")
     parser.add_argument("--since", default=None, help="Only scan session files modified on/after YYYY-MM-DD.")
-    parser.add_argument("--root", action="append", default=[], help="Optional extra root directory to scan.")
+    parser.add_argument("--root", action="append", default=[], help="Optional extra session root directory to scan.")
+    parser.add_argument(
+        "--git-repos",
+        action="append",
+        default=[],
+        help="Optional code directory/repo (repeatable) to mine Git fix/revert rework history when chat logs are sparse.",
+    )
     parser.add_argument("--max-shard-bytes", type=int, default=38000)
     parser.add_argument("--max-shard-lines", type=int, default=740)
     args = parser.parse_args()
@@ -155,33 +280,22 @@ def main() -> None:
     rework_loops: list[dict] = []
     session_count = 0
 
-    for agent, fp, mtime in iter_jsonl_files(roots, since_ts):
+    for agent, fp, mtime in iter_session_files(roots, since_ts):
         session_count += 1
         date_str = dt.datetime.fromtimestamp(mtime).strftime("%Y-%m-%d")
         session_turns: list[str] = []
-        try:
-            with fp.open("r", encoding="utf-8", errors="ignore") as f:
-                for line in f:
-                    line = line.strip()
-                    if not line.startswith("{"):
-                        continue
-                    try:
-                        obj = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    raw_txt = extract_user_text_from_obj(obj)
-                    if not raw_txt or not is_pure_human_text(raw_txt):
-                        continue
-                    clean_txt = scrub(raw_txt)
-                    if not is_pure_human_text(clean_txt):
-                        continue
-                    session_turns.append(clean_txt)
-                    norm_key = re.sub(r"\s+", "", clean_txt)
-                    if norm_key not in seen_hashes:
-                        seen_hashes.add(norm_key)
-                        prompts.append({"date": date_str, "agent": agent, "host": host_tag, "text": clean_txt})
-        except OSError:
-            continue
+        for obj in read_objects_from_session_file(fp):
+            raw_txt = extract_user_text_from_obj(obj)
+            if not raw_txt or not is_pure_human_text(raw_txt):
+                continue
+            clean_txt = scrub(raw_txt)
+            if not is_pure_human_text(clean_txt):
+                continue
+            session_turns.append(clean_txt)
+            norm_key = re.sub(r"\s+", "", clean_txt)
+            if norm_key not in seen_hashes:
+                seen_hashes.add(norm_key)
+                prompts.append({"date": date_str, "agent": agent, "host": host_tag, "text": clean_txt})
 
         rejection_hits = [t for t in session_turns if REJECTION_CUES.search(t)]
         if len(session_turns) >= 3 and len(rejection_hits) >= 2:
@@ -228,14 +342,66 @@ def main() -> None:
         (shard_dir / f"human_shard_{s_idx:02d}.txt").write_text(content, encoding="utf-8")
 
     ngram_counter: collections.Counter[str] = collections.Counter()
+    en_counter: collections.Counter[str] = collections.Counter()
     for p in prompts:
         for seg in re.findall(r"[\u4e00-\u9fff]{4,8}", p["text"]):
             ngram_counter[seg[:4]] += 1
+        words = re.findall(r"[a-zA-Z]{3,}", p["text"].lower())
+        for idx_w in range(len(words) - 1):
+            en_counter[f"{words[idx_w]} {words[idx_w + 1]}"] += 1
+
+    git_repos = discover_git_repos(args.git_repos) if args.git_repos else []
+    git_signals = mine_git_rework(git_repos, args.since, scrub) if git_repos else []
+    if git_signals:
+        (out_dir / "git_rework_signals.json").write_text(
+            json.dumps(git_signals, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+
+    # Build <=28 KB single-file Quick-Start digest for 2-minute Day-0 distillation
+    qs_lines = [
+        "# Evo Day-0 Quick-Start Mining Pack",
+        "",
+        f"- Scanned sessions: {session_count} | Unique human prompts: {len(prompts)} | High-pain rework loops: {len(rework_loops)} | Git repos mined: {len(git_signals)}",
+        "- Usage: Read this single file first during `$evo init` to distill the user's top 20-35 high-pain Canonical Terms in 2-3 minutes. Use `pure_human_shards/` only when running `$evo mine --full`.",
+        "",
+        "## 1. High-Frequency Human Command Cues",
+    ]
+    top_cues = [f"{k} ({v})" for k, v in ngram_counter.most_common(30)] + [
+        f"{k} ({v})" for k, v in en_counter.most_common(20) if v >= 3
+    ]
+    qs_lines.append(", ".join(top_cues) if top_cues else "(sparse prompt history)")
+    qs_lines.append("")
+    qs_lines.append("## 2. Top Multi-Turn Rework & Rejection Loops")
+    qs_budget = 26000
+    cur_qs_bytes = len("\n".join(qs_lines).encode("utf-8"))
+    for l_idx, loop in enumerate(rework_loops[:35], 1):
+        turns_preview = "\n".join(f"  - Turn {i + 1}: {t[:280]}" for i, t in enumerate(loop["human_sequence"][:8]))
+        entry = f"\n### Loop {l_idx} ({loop['date']} | {loop['agent']} | rejections={loop['rejection_count']})\n{turns_preview}\n"
+        eb = len(entry.encode("utf-8"))
+        if cur_qs_bytes + eb > qs_budget:
+            break
+        qs_lines.append(entry)
+        cur_qs_bytes += eb
+
+    if git_signals:
+        qs_lines.append("\n## 3. Git Fix/Revert Rework Signals")
+        for gs in git_signals[:12]:
+            commits_txt = "; ".join(gs["rework_commit_samples"][:8])
+            files_txt = ", ".join(f"{fn}({cnt})" for fn, cnt in gs["high_churn_files"][:5])
+            g_entry = f"- **{gs['repo']}**: hotspot files=[{files_txt}] | fixes: {commits_txt}"
+            if cur_qs_bytes + len(g_entry.encode("utf-8")) > 29500:
+                break
+            qs_lines.append(g_entry)
+            cur_qs_bytes += len(g_entry.encode("utf-8"))
+
+    (out_dir / "quick_start_pack.md").write_text("\n".join(qs_lines) + "\n", encoding="utf-8")
 
     stats = {
         "scanned_session_files": session_count,
         "unique_pure_human_prompts": len(prompts),
         "rework_loop_sessions": len(rework_loops),
+        "git_repos_mined": len(git_signals),
+        "quick_start_pack": str(out_dir / "quick_start_pack.md"),
         "shard_count": len(shards),
         "since": args.since,
         "top_4char_cues": ngram_counter.most_common(60),

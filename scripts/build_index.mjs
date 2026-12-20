@@ -10,10 +10,11 @@
  *   3. Zero duplicate entry IDs.
  *
  * Usage:
- *   node scripts/build_index.mjs [--source <knowledgeDir>] [--out <indexPath>] [--check]
+ *   node scripts/build_index.mjs [--source <knowledgeDir>] [--out <indexPath>] [--check | --check-skill]
+ *   node scripts/build_index.mjs --init [--dir <knowledgeDir>] [--force-config]
  */
 
-import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -39,13 +40,86 @@ function loadEvoConfig() {
 
 const checkOnly = process.argv.includes("--check");
 const checkSkillOnly = process.argv.includes("--check-skill");
+const initMode = process.argv.includes("--init");
+const forceConfig = process.argv.includes("--force-config");
 const evoCfg = loadEvoConfig();
-const explicitSource = argValue("--source") || process.env.EVO_KNOWLEDGE_DIR || evoCfg.knowledgeDir || (evoCfg.indexPath ? resolve(dirname(evoCfg.indexPath), "..") : null);
+
+function bootstrapPersonalLexicon() {
+  const targetKnowledgeDir = resolve(
+    argValue("--dir") || argValue("--source") || evoCfg.knowledgeDir || join(homedir(), ".config", "evo", "knowledge")
+  );
+  const targetConceptsDir = join(targetKnowledgeDir, "concepts");
+  const targetIndexPath = resolve(argValue("--out") || join(targetConceptsDir, "evo-canonical-index.md"));
+  mkdirSync(targetConceptsDir, { recursive: true });
+
+  const existingGlossaries = readdirSync(targetConceptsDir).filter((f) => f.endsWith("-glossary.md"));
+  let createdGlossary = null;
+  if (existingGlossaries.length === 0) {
+    const starterFile = join(skillDir, "references/starter-canonical-index.md");
+    const starterRaw = readFileSync(starterFile, "utf8").replace(/\r\n?/g, "\n");
+    const parsed = [];
+    for (const ln of starterRaw.split("\n")) {
+      const m = ln.match(/^- `\[([A-Z0-9-]+)\]` \| (.+?) \| \*\*(.+?)\*\* \| (.+)$/);
+      if (m) parsed.push({ code: m[1], symptom: m[2].trim(), term: m[3].trim(), contract: m[4].trim() });
+    }
+    const tableRows = parsed.map((p) => `| ${p.symptom} | **${p.term}** |`).join("\n");
+    const detailBlocks = parsed
+      .map(
+        (p, i) =>
+          `#### ${i + 1}. ${p.term}\n- **白话含义**：围绕「${p.symptom}」锁死工程与协作边界。\n- **对 AI 沟通句式**：“${p.contract}”`
+      )
+      .join("\n\n");
+    const md = [
+      "# 个人工程与人机协作核心术语手册（初始母本）",
+      "",
+      "> 由 `Evo build_index.mjs --init` 自动初始化。日常可通过 `$evo init` 挖矿扩充或 `$evo learn` 持续演进，修改后运行 `node ~/.agents/skills/evo/scripts/build_index.mjs` 单源重编索引。",
+      "",
+      "### 一、按直觉痛点反查术语（速查总表）",
+      "",
+      "| 当你直觉感到这个问题时 | 直接对 AI 使用的术语（中英双锚定） |",
+      "|---|---|",
+      tableRows,
+      "",
+      "---",
+      "",
+      "### 二、核心术语详解",
+      "",
+      detailBlocks,
+      "",
+    ].join("\n");
+    createdGlossary = join(targetConceptsDir, "personal-engineering-glossary.md");
+    writeFileSync(createdGlossary, md, "utf8");
+  }
+
+  const cfgDir = join(homedir(), ".config", "evo");
+  const cfgPath = join(cfgDir, "config.json");
+  let wroteConfig = false;
+  if (!existsSync(cfgPath) || forceConfig) {
+    mkdirSync(cfgDir, { recursive: true });
+    writeFileSync(
+      cfgPath,
+      JSON.stringify({ knowledgeDir: targetKnowledgeDir, indexPath: targetIndexPath }, null, 2) + "\n",
+      "utf8"
+    );
+    wroteConfig = true;
+  }
+  return { targetKnowledgeDir, targetIndexPath, createdGlossary, wroteConfig, cfgPath };
+}
+
+const initResult = initMode ? bootstrapPersonalLexicon() : null;
+const activeCfg = initMode ? loadEvoConfig() : evoCfg;
+const explicitSource =
+  (initResult && initResult.targetKnowledgeDir) ||
+  argValue("--source") ||
+  process.env.EVO_KNOWLEDGE_DIR ||
+  activeCfg.knowledgeDir ||
+  (activeCfg.indexPath ? resolve(dirname(activeCfg.indexPath), "..") : null);
 const defaultKnowledgeDir = resolve(realSkillDir, "../../../knowledge");
 const sourceDir = resolve(explicitSource || defaultKnowledgeDir);
 const outPath = resolve(
-  argValue("--out") ||
-    (!argValue("--source") ? process.env.EVO_INDEX || evoCfg.indexPath : null) ||
+  (initResult && initResult.targetIndexPath) ||
+    argValue("--out") ||
+    (!argValue("--source") ? process.env.EVO_INDEX || activeCfg.indexPath : null) ||
     join(sourceDir, "concepts/evo-canonical-index.md")
 );
 
@@ -338,6 +412,11 @@ if (checkOnly) {
   console.log(`OK: Evo index in sync (${allIds.size} entries, SKILL.md=${skillBytes}B <= ${SKILL_MAX_BYTES}B).`);
 } else {
   writeFileSync(outPath, compiled, "utf8");
+  if (initResult) {
+    console.log(
+      `Initialized Evo personal lexicon:\n- knowledgeDir: ${initResult.targetKnowledgeDir}\n- glossary: ${initResult.createdGlossary || "(kept existing)"}\n- config: ${initResult.cfgPath} (${initResult.wroteConfig ? "written" : "kept existing"})`
+    );
+  }
   console.log(
     `Built ${outPath} (${allIds.size} entries, ${Buffer.byteLength(compiled, "utf8")}B; SKILL.md=${skillBytes}B <= ${SKILL_MAX_BYTES}B).`
   );

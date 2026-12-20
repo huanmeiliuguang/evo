@@ -143,26 +143,34 @@ mkdir -p ~/.agents/skills
 git clone https://github.com/huanmeiliuguang/evo.git ~/.agents/skills/evo
 ```
 
-### 2. 两种起步路径
+### 2. 三种零门槛起步路径（按本地历史深浅任选）
 
-#### 路径 A：已有本地 AI 编程历史会话（推荐：先挖自己的痛点原矿）
+#### 路径 A：3 分钟极速挖矿建私库（推荐：有本地 AI 会话或代码仓历史）
 
-Evo 内置零第三方依赖的本地脱敏采矿脚本 [scripts/mine_human_dialogues.py](scripts/mine_human_dialogues.py)，全程在本地离线运行，自动扫描 Claude Code（`~/.claude/projects`）、Codex（`~/.codex/sessions`）、Gemini/Antigravity（`~/.gemini/antigravity/brain`）与 Pi（`~/.pi/agent/sessions`）：
+Evo 内置零第三方依赖的离线脱敏采矿器 [scripts/mine_human_dialogues.py](scripts/mine_human_dialogues.py) 与一键私库脚手架 [scripts/build_index.mjs](scripts/build_index.mjs)。采矿器自动扫描本机 **Claude Code、Codex、Gemini/Antigravity、Pi、Cursor、Cline、Roo Code** 会话日志，并支持 `--git-repos` 从本地 Git `fix/revert` 返工提交史补充挖矿：
 
 ```bash
-# 1. 提取纯人工输入原话、多轮拉锯切片（>=3 轮连续追问/纠偏）与高频口令统计（自动剥离机器子代理噪音并脱敏密钥/路径用户名）
-python3 ~/.agents/skills/evo/scripts/mine_human_dialogues.py --out ~/.config/evo/mining_output
+# 1. 1 秒创建你的个人可编辑词库骨架（默认落位 ~/.config/evo/knowledge，与引擎目录物理隔离）
+node ~/.agents/skills/evo/scripts/build_index.mjs --init
 
-# 2. 在你的 Agent 会话中显式运行初始化引导，按“四路分流”生成你的专属词典与单行索引
-# 在对话框输入：
+# 2. 离线脱敏采矿（可选加 --git-repos <你的代码根目录> 补充挖掘 Git 返工热点）
+python3 ~/.agents/skills/evo/scripts/mine_human_dialogues.py \
+  --out ~/.config/evo/mining_output \
+  --git-repos ~/Projects
+
+# 3. 在 Agent 对话框输入初始化口令：默认仅读取 <30KB 的 quick_start_pack.md，3 分钟低 Token 蒸馏首版专属词条
 $evo init
 ```
 
-完整挖矿、大模型蒸馏提示词模板与建库步骤见 [references/init-and-mining-guide.md](references/init-and-mining-guide.md)。
+- **想要全量深挖？** 当历史会话极多、尝到极速首矿甜头后，随时输入 `$evo mine --full` 分片通读 `pure_human_shards/` 全量原矿。完整规程见 [references/init-and-mining-guide.md](references/init-and-mining-guide.md)。
 
-#### 路径 B：零历史会话直接开箱使用（Starter Seed）
+#### 路径 B：历史日志很少，先建可编辑私库边干活边攒词
 
-无需任何配置即可直接调用 `$evo <你的需求>` 或 `$evo status` 等预置口令。当未检测到自定义词库时，Evo 自动回落使用内置的 **40 项跨领域高杠杆种子索引**（[references/starter-canonical-index.md](references/starter-canonical-index.md)，涵盖系统账本、异步容错、富媒体/3D/CAD、高密度交互与运维移交门禁），随后在日常实战中通过 `$evo learn` 逐步生长出你自己的专属词条。
+哪怕刚换新电脑没有任何历史日志，只需跑一行 `node ~/.agents/skills/evo/scripts/build_index.mjs --init`，即自动把 40 项通用种子转为你的可编辑 Markdown 词典母本并配好 `config.json`；此后日常每打赢一场拉锯战，敲一句 `$evo learn`（或 `evo 收录`）就能把你自己的原味白话长进私库。
+
+#### 路径 C：零配置即刻开箱试用（Starter Seed Fallback）
+
+克隆完一行配置都不跑也可直接调用 `$evo <你的需求>` 或 `$evo status` 等预置口令——未检测到个人词库时自动回落检索内置 **40 项跨领域种子索引**（[references/starter-canonical-index.md](references/starter-canonical-index.md)）。
 
 ---
 
@@ -194,8 +202,8 @@ evo/
 │   ├── rule-adaptation-guide.md          # 四路分流模型：全局规则 / 项目 AGENTS.md / 代码门禁适配与去重指南
 │   └── starter-canonical-index.md        # 开箱即用的 40 项通用跨领域中英双锚定种子索引与词典模板
 └── scripts/
-    ├── mine_human_dialogues.py           # 零依赖本地多工具对话提纯、脱敏与拉锯切片采矿器
-    └── build_index.mjs                   # 零依赖单源词典索引编译器与体积/锚点校验器
+    ├── mine_human_dialogues.py           # 零依赖离线采矿器（7 类 AI 工具 + Git 返工兜底 + 极速首矿包生成）
+    └── build_index.mjs                   # 零依赖单源索引编译器、--init 私库脚手架与体积/锚点校验器
 ```
 
 - **引擎与个人数据物理隔离**：`evo/` 目录内不包含任何私人仓库名、主机名、业务数据或硬编码绝对路径，天然处于可直接开源分发状态；用户的个人词典存放在独立知识库或 `~/.config/evo/` 中，通过动态寻址衔接。
