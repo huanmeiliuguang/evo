@@ -5,15 +5,15 @@ description: Explicit engineering prompt compiler (Evo / 进化论 / ToE). Invok
 
 # Evo（进化论 · Theory of Evolution, `ToE`）
 
-显式指令编译器与个人词典。仅由 `$evo`、`evo <需求>` 或 `进化论：<需求>` 激活，平时零上下文占用。
+显式指令编译器与个人词典。仅由 `$evo`（可句首/句中/句尾或附图）、`evo <需求>` 或 `进化论：<需求>` 激活，平时零占用。
 
 ## 1. 模式分流
 
-- **A 自由白话**（`$evo <需求>`）。按第 2 节只读编译并停在确认门，确认前禁改业务文件。
+- **A 自由白话**（含 `$evo`、指定编审或更新指令）。按第 2 节只读编译停确认门，确认前禁改文件；仅更新指令时直刷代码块。
 - **B 预置**（`$evo status|kickoff|checkup|ops|handoff|closeout` 或 `状态|初始化|体检|运维|移交|收口`）。单点读 [预置协议](references/lifecycle-presets.md)，只读出固定诊断单并停在确认门。除 `ops` 外附下一步自包含指令。`ops` 出四块诊断，等用户选定修复项。
 - **C 初始化与挖矿**（`$evo init` / `$evo mine [--full | --since YYYY-MM-DD]`）。读 [挖矿指南](references/init-and-mining-guide.md)，支持 `--init` 建私库骨架、默认极速首矿（`quick_start_pack.md`）及全量分片深挖。
-- **D 收录**（`$evo learn <新坑或真词>` / `$evo 收录`）。先 `rg` 查重，同机制只并入原词条触发列。新机制写词典源并跑 `node scripts/build_index.mjs` 重编索引。
-- **E 审计**（`$evo rules-audit`）。读 [审计指南](references/rule-adaptation-guide.md)，只读查全局规则与项目 `AGENTS.md` 重复项，出瘦身 Diff 预览。
+- **D 收录**（`$evo learn <新坑或真词>` / `$evo 收录`）。先 `rg` 查重，同机制并入原词条触发列；新机制写词典源并跑 `build_index.mjs` 重编。
+- **E 审计**（`$evo rules-audit`）。读 [审计指南](references/rule-adaptation-guide.md)，只读查全局规则与 `AGENTS.md` 重复项，出瘦身 Diff。
 
 ## 2. 只读编译与执行门
 
@@ -29,4 +29,4 @@ description: Explicit engineering prompt compiler (Evo / 进化论 / ToE). Invok
 
 - 预置（含别名）或 `rules-audit` 搭配 `turbo` 时说明降级原因，按对应模式只读输出并停在确认门。`init`、`mine`、`learn`（含别名）搭配时停下并提示改用原口令。
 - 完整走第 2 节第 1～3 步。核对 Git 状态及现有 diff。若涉及生产/远端写入、破坏性数据或 Git 操作（删库/覆盖数据/`reset --hard`/`push`/改 remote）、公开发布、外发消息、显著费用、实质方向歧义、与未提交手改冲突，或超出工作区/不可逆，按第 2 节第 4 步输出编译结果、说明降级原因并停在确认门。执行中发现也立即停手。
-- **契约先行**。改文件前先输出紧凑的**锁定契约头**（命中术语、核心契约、显式非目标、可验证标准），再直做当前工作区内的本地可逆变更，运行验证并回报实际改动与验证证据。
+- **契约先行**。改文件前先输出紧凑**锁定契约头**（术语、核心契约、非目标、验收标准），直做当前工作区本地可逆变更并回报验证证据。

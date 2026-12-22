@@ -29,18 +29,46 @@ from typing import Iterable
 MACHINE_NOISE_PREFIXES = (
     "Task:",
     "Mid-run steering",
+    "# AGENTS.md instructions",
+    "<environment_context>",
+    "<permissions instructions>",
+    "<INSTRUCTIONS>",
     "<SYSTEM_MESSAGE>",
     "<CONTEXT_SUMMARY>",
     "<ADDITIONAL_METADATA>",
     "<tool_response>",
+    "<task-notification>",
+    "<command-name>",
+    "<local-command-stdout>",
+    "<turn_aborted>",
     "The following is a <SYSTEM_MESSAGE>",
+    "This session is being continued from a previous conversation",
     "You are a read-only",
     "你是只读",
     "你负责「",
 )
 
+DISPATCHED_WORKER_PREFIXES = (
+    "# 派单",
+    "# 定向",
+    "# 独立",
+    "# 只读",
+    "# 二次只读",
+    "# 最终收敛",
+    "# 返工修复",
+    "# Phase ",
+    "# Batch ",
+    "# 切片",
+    "你是 ",
+    "你正在对 ",
+    "请对当前工作区",
+    "请针对上一轮",
+    "这是第二轮",
+    "这是最终复核",
+)
+
 REJECTION_CUES = re.compile(
-    r"(不对|不是这个意思|太复杂|重来|改坏了|没看懂|还是有问题|不要这样|过度工程|卡片太大|AI味|漂移|没对齐|先找根因|为什么没|不能卡死"
+    r"(不对|不是这个意思|太复杂|重来|改坏了|没看懂|还是有问题|不要这样|过度工程|卡片太大|AI味|漂移|没对齐|先找根因|为什么没|不能卡死|不合理|有病吧|脱了裤子|不是仅剩|都找不到"
     r"|not what i|too complex|over-?engineer|broke|still broken|wrong|revert|don't do|confused|root cause)",
     re.IGNORECASE,
 )
@@ -71,6 +99,21 @@ def build_scrubber():
     return scrub
 
 
+def parse_iso_timestamp(val: object) -> float | None:
+    if not isinstance(val, str) or not val.strip():
+        return None
+    s = val.strip()
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    try:
+        parsed = dt.datetime.fromisoformat(s)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=dt.timezone.utc)
+        return parsed.timestamp()
+    except ValueError:
+        return None
+
+
 def is_pure_human_text(text: str) -> bool:
     t = text.strip()
     if len(t) < 4 or len(t) > 2400:
@@ -78,34 +121,72 @@ def is_pure_human_text(text: str) -> bool:
     for prefix in MACHINE_NOISE_PREFIXES:
         if t.startswith(prefix):
             return False
-    if t.count("\n") > 45 or "```" in t and len(t) > 900:
+    if "<environment_context>" in t[:160] or "<turn_aborted>" in t[:120]:
+        return False
+    if t.count("\n") > 45 or ("```" in t and len(t) > 900):
         return False
     return True
 
 
-def extract_user_text_from_obj(obj: dict) -> str | None:
-    role = obj.get("role") or obj.get("type") or (obj.get("message") or {}).get("role")
-    if role not in ("user", "human"):
-        return None
-    content = obj.get("content")
-    if content is None and isinstance(obj.get("message"), dict):
-        content = obj["message"].get("content")
+def is_dispatched_worker_session(turns: list[str]) -> bool:
+    if len(turns) != 1:
+        return False
+    t0 = turns[0].strip()
+    if len(t0) > 900:
+        return True
+    return t0.startswith(DISPATCHED_WORKER_PREFIXES)
+
+
+def _flatten_content(content: object) -> str | None:
     if isinstance(content, str):
-        txt = content
-    elif isinstance(content, list):
+        return content
+    if isinstance(content, list):
         parts = []
         for item in content:
             if isinstance(item, str):
                 parts.append(item)
             elif isinstance(item, dict) and item.get("type") in ("text", "input_text"):
                 parts.append(str(item.get("text") or ""))
-        txt = "\n".join(p for p in parts if p)
+        return "\n".join(p for p in parts if p)
+    return None
+
+
+def extract_user_turn_from_obj(obj: dict) -> tuple[str | None, float | None]:
+    if obj.get("isMeta") is True:
+        return None, None
+
+    ts = parse_iso_timestamp(obj.get("created_at") or obj.get("timestamp"))
+    typ = obj.get("type")
+    txt: str | None = None
+
+    # 1. Antigravity transcript.jsonl (`type == "USER_INPUT"`)
+    if typ == "USER_INPUT":
+        txt = _flatten_content(obj.get("content"))
+    # 2. Codex rollout jsonl (`event_msg` user_message or `response_item` user message)
+    elif typ == "event_msg" and isinstance(obj.get("payload"), dict):
+        payload = obj["payload"]
+        if payload.get("type") == "user_message":
+            txt = _flatten_content(payload.get("message"))
+    elif typ == "response_item" and isinstance(obj.get("payload"), dict):
+        payload = obj["payload"]
+        if payload.get("role") == "user":
+            txt = _flatten_content(payload.get("content"))
+    # 3. Claude Code / Pi / Cursor / Cline / Roo Code (`role` or `message.role` or `type`)
     else:
-        return None
+        role = obj.get("role") or (obj.get("message") or {}).get("role") or typ
+        if role not in ("user", "human"):
+            return None, ts
+        content = obj.get("content")
+        if content is None and isinstance(obj.get("message"), dict):
+            content = obj["message"].get("content")
+        txt = _flatten_content(content)
+
+    if not txt:
+        return None, ts
     m = re.search(r"<USER_REQUEST>\s*([\s\S]*?)\s*</USER_REQUEST>", txt)
     if m:
         txt = m.group(1)
-    return txt.strip()
+    return txt.strip(), ts
 
 
 def iter_default_roots() -> list[tuple[str, pathlib.Path]]:
@@ -132,13 +213,19 @@ def iter_default_roots() -> list[tuple[str, pathlib.Path]]:
     return [(agent, p) for agent, p in candidates if p.exists()]
 
 
-def iter_session_files(roots: Iterable[tuple[str, pathlib.Path]], since_ts: float | None):
+def iter_session_files(
+    roots: Iterable[tuple[str, pathlib.Path]],
+    since_ts: float | None,
+    exclude_ids: set[str],
+):
     seen_files: set[pathlib.Path] = set()
     for agent, root in roots:
-        patterns = ("*.jsonl", "api_conversation_history.json", "ui_messages.json")
+        patterns = ("transcript.jsonl",) if agent == "agy" else ("*.jsonl", "api_conversation_history.json", "ui_messages.json")
         for pat in patterns:
             for fp in root.rglob(pat):
                 if fp in seen_files or "transcript_full.jsonl" in fp.name or "subagents" in fp.parts:
+                    continue
+                if exclude_ids and any(ex in fp.parts or ex in fp.name for ex in exclude_ids):
                     continue
                 seen_files.add(fp)
                 try:
@@ -247,11 +334,36 @@ def mine_git_rework(repo_roots: list[pathlib.Path], since: str | None, scrub) ->
     return signals
 
 
+def parse_since_arg(raw: str) -> float:
+    s = raw.strip()
+    if len(s) == 10:
+        return dt.datetime.strptime(s, "%Y-%m-%d").timestamp()
+    ts = parse_iso_timestamp(s)
+    if ts is not None:
+        return ts
+    return dt.datetime.strptime(s, "%Y-%m-%d %H:%M").timestamp()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Mine pure human prompts & rework loops from local AI sessions.")
     parser.add_argument("--out", required=True, help="Output directory for sanitized shards and stats.")
-    parser.add_argument("--since", default=None, help="Only scan session files modified on/after YYYY-MM-DD.")
+    parser.add_argument(
+        "--since",
+        default=None,
+        help="Only include messages on/after YYYY-MM-DD or ISO-8601 timestamp (filters both file mtime and per-message timestamp).",
+    )
     parser.add_argument("--root", action="append", default=[], help="Optional extra session root directory to scan.")
+    parser.add_argument(
+        "--exclude-session",
+        action="append",
+        default=[],
+        help="Session/conversation ID fragment to skip (repeatable; also honors ANTIGRAVITY_CONVERSATION_ID).",
+    )
+    parser.add_argument(
+        "--include-dispatched",
+        action="store_true",
+        help="Keep single-turn machine-dispatched worker prompts instead of filtering them out of human shards.",
+    )
     parser.add_argument(
         "--git-repos",
         action="append",
@@ -262,9 +374,10 @@ def main() -> None:
     parser.add_argument("--max-shard-lines", type=int, default=740)
     args = parser.parse_args()
 
-    since_ts = None
-    if args.since:
-        since_ts = dt.datetime.strptime(args.since, "%Y-%m-%d").timestamp()
+    since_ts = parse_since_arg(args.since) if args.since else None
+    exclude_ids = {x.strip() for x in args.exclude_session if x.strip()}
+    if os.environ.get("ANTIGRAVITY_CONVERSATION_ID"):
+        exclude_ids.add(os.environ["ANTIGRAVITY_CONVERSATION_ID"].strip())
 
     roots = iter_default_roots()
     for extra in args.root:
@@ -279,29 +392,53 @@ def main() -> None:
     prompts: list[dict] = []
     rework_loops: list[dict] = []
     session_count = 0
+    sessions_by_agent: collections.Counter[str] = collections.Counter()
+    prompts_by_agent: collections.Counter[str] = collections.Counter()
+    dispatched_skipped = 0
 
-    for agent, fp, mtime in iter_session_files(roots, since_ts):
+    for agent, fp, mtime in iter_session_files(roots, since_ts, exclude_ids):
         session_count += 1
-        date_str = dt.datetime.fromtimestamp(mtime).strftime("%Y-%m-%d")
-        session_turns: list[str] = []
+        fallback_date = dt.datetime.fromtimestamp(mtime).strftime("%Y-%m-%d")
+        session_entries: list[tuple[str, str]] = []
+        session_seen: set[str] = set()
+
         for obj in read_objects_from_session_file(fp):
-            raw_txt = extract_user_text_from_obj(obj)
+            raw_txt, msg_ts = extract_user_turn_from_obj(obj)
+            if since_ts is not None and msg_ts is not None and msg_ts < since_ts:
+                continue
             if not raw_txt or not is_pure_human_text(raw_txt):
                 continue
             clean_txt = scrub(raw_txt)
             if not is_pure_human_text(clean_txt):
                 continue
-            session_turns.append(clean_txt)
+            local_key = re.sub(r"\s+", "", clean_txt)
+            if local_key in session_seen:
+                continue
+            session_seen.add(local_key)
+            d_str = dt.datetime.fromtimestamp(msg_ts).strftime("%Y-%m-%d") if msg_ts is not None else fallback_date
+            session_entries.append((d_str, clean_txt))
+
+        if not session_entries:
+            continue
+
+        session_turns = [txt for _, txt in session_entries]
+        if not args.include_dispatched and is_dispatched_worker_session(session_turns):
+            dispatched_skipped += 1
+            continue
+
+        sessions_by_agent[agent] += 1
+        for d_str, clean_txt in session_entries:
             norm_key = re.sub(r"\s+", "", clean_txt)
             if norm_key not in seen_hashes:
                 seen_hashes.add(norm_key)
-                prompts.append({"date": date_str, "agent": agent, "host": host_tag, "text": clean_txt})
+                prompts.append({"date": d_str, "agent": agent, "host": host_tag, "text": clean_txt})
+                prompts_by_agent[agent] += 1
 
         rejection_hits = [t for t in session_turns if REJECTION_CUES.search(t)]
         if len(session_turns) >= 3 and len(rejection_hits) >= 2:
             rework_loops.append(
                 {
-                    "date": date_str,
+                    "date": session_entries[-1][0],
                     "agent": agent,
                     "turn_count": len(session_turns),
                     "rejection_count": len(rejection_hits),
@@ -361,7 +498,7 @@ def main() -> None:
     qs_lines = [
         "# Evo Day-0 Quick-Start Mining Pack",
         "",
-        f"- Scanned sessions: {session_count} | Unique human prompts: {len(prompts)} | High-pain rework loops: {len(rework_loops)} | Git repos mined: {len(git_signals)}",
+        f"- Scanned sessions: {session_count} | Human sessions: {sum(sessions_by_agent.values())} ({dict(sessions_by_agent)}) | Unique human prompts: {len(prompts)} | High-pain rework loops: {len(rework_loops)} | Dispatched skipped: {dispatched_skipped} | Git repos mined: {len(git_signals)}",
         "- Usage: Read this single file first during `$evo init` to distill the user's top 20-35 high-pain Canonical Terms in 2-3 minutes. Use `pure_human_shards/` only when running `$evo mine --full`.",
         "",
         "## 1. High-Frequency Human Command Cues",
@@ -398,6 +535,9 @@ def main() -> None:
 
     stats = {
         "scanned_session_files": session_count,
+        "human_sessions_by_agent": dict(sessions_by_agent),
+        "unique_prompts_by_agent": dict(prompts_by_agent),
+        "dispatched_worker_sessions_skipped": dispatched_skipped,
         "unique_pure_human_prompts": len(prompts),
         "rework_loop_sessions": len(rework_loops),
         "git_repos_mined": len(git_signals),
