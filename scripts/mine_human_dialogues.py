@@ -22,7 +22,6 @@ import json
 import os
 import pathlib
 import re
-import socket
 import subprocess
 from typing import Iterable
 
@@ -47,6 +46,140 @@ MACHINE_NOISE_PREFIXES = (
     "你是只读",
     "你负责「",
 )
+
+LEADING_METADATA_BLOCK = re.compile(
+    r"\A\s*<(environment_details|attached_files|ADDITIONAL_METADATA)>(?:(?!</?\1\b).)*?</\1>\s*",
+    re.DOTALL,
+)
+TRAILING_METADATA_BLOCK = re.compile(
+    r"\s*<(environment_details|attached_files|ADDITIONAL_METADATA)>(?:(?!</?\1\b).)*?</\1>\s*\Z",
+    re.DOTALL,
+)
+INTERLEAVED_METADATA_BLOCK = re.compile(
+    r"\s*<(environment_context|environment_details|attached_files|ADDITIONAL_METADATA)>(?:(?!</?\1\b).)*?</\1>\s*",
+    re.DOTALL,
+)
+
+REQUEST_TAG_PRIORITY = ("USER_REQUEST", "user_query", "task", "feedback")
+_REQUEST_OPEN_RE = re.compile(r"\s*<(USER_REQUEST|user_query|task|feedback)>")
+_USER_REQUEST_BOUNDARY_RE = re.compile(r"</?USER_REQUEST>")
+_USER_REQUEST_CONTEXT_RE = re.compile(
+    r"\s*(?:(?:Additional[ \t]+)?Context:|<environment_context>)", re.IGNORECASE
+)
+_PAIRED_REQUEST_EXAMPLE_RE = re.compile(
+    r"<(USER_REQUEST|user_query|task|feedback)>(?:(?!</?\1>).)+</\1>",
+    re.DOTALL,
+)
+_ANY_METADATA_TAG_RE = re.compile(
+    r"[ \t]*<(environment_details|attached_files|ADDITIONAL_METADATA)>(?:(?!</?\1\b).)*?</\1>[ \t]*",
+    re.DOTALL,
+)
+_REQUEST_CLOSE_RES = {t: re.compile(rf"</{t}>") for t in REQUEST_TAG_PRIORITY}
+_CODE_SPAN_OR_FENCE_RE = re.compile(r"(```+).*?\1|(`+)(?!`).*?(?<!`)\2(?!`)", re.DOTALL)
+
+
+def _code_span_ranges(text: str, start: int = 0) -> list[tuple[int, int]]:
+    return [(m.start(), m.end()) for m in _CODE_SPAN_OR_FENCE_RE.finditer(text, start)]
+
+
+def _in_ranges(pos: int, ranges: list[tuple[int, int]]) -> bool:
+    for lo, hi in ranges:
+        if lo <= pos < hi:
+            return True
+        if lo > pos:
+            break
+    return False
+
+
+def _skip_metadata_run(txt: str, pos: int) -> tuple[int, int]:
+    cnt = 0
+    n = len(txt)
+    while pos < n:
+        mm = INTERLEAVED_METADATA_BLOCK.match(txt, pos)
+        if not mm:
+            break
+        cnt += 1
+        pos = mm.end()
+    return pos, cnt
+
+
+def _ordered_close_ends(txt: str, tag: str, content_start: int) -> list[tuple[int, int]]:
+    n = len(txt)
+    code_ranges = _code_span_ranges(txt, content_start)
+    candidates = list(_REQUEST_CLOSE_RES[tag].finditer(txt, content_start))
+    ordered = [m for m in candidates if not _in_ranges(m.start(), code_ranges)] + [
+        m for m in candidates if _in_ranges(m.start(), code_ranges)
+    ]
+    out: list[tuple[int, int]] = []
+    for m_close in ordered:
+        end_pos = m_close.end()
+        while end_pos < n and txt[end_pos].isspace():
+            end_pos += 1
+        out.append((m_close.start(), end_pos))
+    return out
+
+
+def _parse_request_envelope(txt: str) -> tuple[dict[str, list[str]], int, int] | None:
+    """Iterative (zero-recursion) top-level request + metadata envelope solver."""
+    n = len(txt)
+    pos0, lead_meta = _skip_metadata_run(txt, 0)
+    if pos0 == n:
+        return ({}, 0, lead_meta) if lead_meta > 0 else None
+    m0 = _REQUEST_OPEN_RE.match(txt, pos0)
+    if not m0:
+        return None
+
+    t0 = m0.group(1)
+    # Stack frame: [block_pos, tag, content_start, closes_list, idx_in_closes, meta_after_this_block]
+    stack: list[list[object]] = [
+        [pos0, t0, m0.end(), _ordered_close_ends(txt, t0, m0.end()), 0, 0]
+    ]
+    dead_positions: set[int] = set()
+
+    while stack:
+        frame = stack[-1]
+        f_pos = int(frame[0])
+        f_tag = str(frame[1])
+        f_cstart = int(frame[2])
+        f_closes: list[tuple[int, int]] = frame[3]  # type: ignore[assignment]
+        f_idx = int(frame[4])
+
+        if f_idx >= len(f_closes):
+            dead_positions.add(f_pos)
+            stack.pop()
+            continue
+
+        close_start, after_close = f_closes[f_idx]
+        frame[4] = f_idx + 1
+        next_pos, meta_cnt = _skip_metadata_run(txt, after_close)
+        frame[5] = meta_cnt
+
+        has_context_tail = f_tag == "USER_REQUEST" and _USER_REQUEST_CONTEXT_RE.match(txt, next_pos)
+        if next_pos == n or has_context_tail:
+            blocks: dict[str, list[str]] = collections.defaultdict(list)
+            req_cnt = len(stack)
+            total_meta = lead_meta
+            for st_frame in stack:
+                st_tag = str(st_frame[1])
+                st_cstart = int(st_frame[2])
+                st_closes: list[tuple[int, int]] = st_frame[3]  # type: ignore[assignment]
+                st_chosen_close = st_closes[int(st_frame[4]) - 1][0]
+                total_meta += int(st_frame[5])
+                payload = txt[st_cstart:st_chosen_close].strip()
+                if payload:
+                    blocks[st_tag].append(payload)
+            return blocks, req_cnt, total_meta
+
+        if next_pos in dead_positions:
+            continue
+        m_next = _REQUEST_OPEN_RE.match(txt, next_pos)
+        if not m_next:
+            dead_positions.add(next_pos)
+            continue
+        nt = m_next.group(1)
+        stack.append([next_pos, nt, m_next.end(), _ordered_close_ends(txt, nt, m_next.end()), 0, 0])
+
+    return None
 
 DISPATCHED_WORKER_PREFIXES = (
     "# 派单",
@@ -99,7 +232,15 @@ def build_scrubber():
     return scrub
 
 
-def parse_iso_timestamp(val: object) -> float | None:
+def parse_iso_timestamp(val: object, *, naive_as_local: bool = False) -> float | None:
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        try:
+            seconds = val / 1000.0 if val > 1e11 else float(val)
+            # Reject values the shard date formatter cannot represent.
+            dt.datetime.fromtimestamp(seconds)
+            return seconds
+        except (ValueError, OverflowError, OSError):
+            return None
     if not isinstance(val, str) or not val.strip():
         return None
     s = val.strip()
@@ -107,10 +248,10 @@ def parse_iso_timestamp(val: object) -> float | None:
         s = s[:-1] + "+00:00"
     try:
         parsed = dt.datetime.fromisoformat(s)
-        if parsed.tzinfo is None:
+        if parsed.tzinfo is None and not naive_as_local:
             parsed = parsed.replace(tzinfo=dt.timezone.utc)
         return parsed.timestamp()
-    except ValueError:
+    except (ValueError, OverflowError, OSError):
         return None
 
 
@@ -143,19 +284,73 @@ def _flatten_content(content: object) -> str | None:
     if isinstance(content, list):
         parts = []
         for item in content:
-            if isinstance(item, str):
+            if isinstance(item, str) and item:
                 parts.append(item)
             elif isinstance(item, dict) and item.get("type") in ("text", "input_text"):
-                parts.append(str(item.get("text") or ""))
-        return "\n".join(p for p in parts if p)
+                part = str(item.get("text") or "")
+                if part:
+                    parts.append(part)
+        return "\n".join(parts)
     return None
+
+
+def _should_strip_meta_block(
+    match: re.Match[str], text: str, *, preserve_short_examples: bool
+) -> bool:
+    if not preserve_short_examples:
+        return True
+    tag = match.group(1)
+    if tag == "ADDITIONAL_METADATA":
+        return True
+    # Leading or trailing metadata blocks at the edges of a turn are always outer tool envelopes.
+    if not text[: match.start()].strip() or not text[match.end() :].strip():
+        return True
+    raw_block = match.group(0).strip()
+    return len(raw_block.splitlines()) >= 8 or len(raw_block) > 400
+
+
+def _strip_outer_tool_metadata(text: str, *, preserve_short_examples: bool = False) -> str:
+    code_ranges = _code_span_ranges(text)
+    pieces: list[str] = []
+    cursor = 0
+    n = len(text)
+    for m in _ANY_METADATA_TAG_RE.finditer(text):
+        tag_open_offset = m.group(0).find("<")
+        tag_pos = m.start() + (tag_open_offset if tag_open_offset >= 0 else 0)
+        if _in_ranges(tag_pos, code_ranges):
+            continue
+        m_start, m_end = m.start(), m.end()
+        at_line_start = m_start == 0 or text[m_start - 1] in "\r\n"
+        at_line_end = m_end == n or text[m_end] in "\r\n"
+        standalone = at_line_start and at_line_end
+        if not standalone and not _should_strip_meta_block(m, text, preserve_short_examples=preserve_short_examples):
+            continue
+        had_hspace = text[m_start] in " \t" or text[m_end - 1] in " \t"
+        pieces.append(text[cursor:m_start])
+        if standalone and m_end < n:
+            m_end += 2 if text.startswith("\r\n", m_end) else 1
+        elif (
+            m_start > 0
+            and m_end < n
+            and text[m_start - 1] not in "\r\n"
+            and text[m_end] not in "\r\n"
+            and had_hspace
+        ):
+            pieces.append(" ")
+        cursor = m_end
+    pieces.append(text[cursor:])
+    return "".join(pieces).strip()
 
 
 def extract_user_turn_from_obj(obj: dict) -> tuple[str | None, float | None]:
     if obj.get("isMeta") is True:
         return None, None
 
-    ts = parse_iso_timestamp(obj.get("created_at") or obj.get("timestamp"))
+    ts = None
+    for field in ("created_at", "timestamp", "ts"):
+        ts = parse_iso_timestamp(obj.get(field))
+        if ts is not None:
+            break
     typ = obj.get("type")
     txt: str | None = None
 
@@ -183,10 +378,58 @@ def extract_user_turn_from_obj(obj: dict) -> tuple[str | None, float | None]:
 
     if not txt:
         return None, ts
-    m = re.search(r"<USER_REQUEST>\s*([\s\S]*?)\s*</USER_REQUEST>", txt)
-    if m:
-        txt = m.group(1)
-    return txt.strip(), ts
+    raw_stripped = txt.lstrip()
+    if any(
+        raw_stripped.startswith(p)
+        for p in MACHINE_NOISE_PREFIXES
+        if p not in ("<ADDITIONAL_METADATA>", "<environment_context>")
+    ):
+        return None, ts
+
+    # 1. Check first if the entire message is a pure request+metadata envelope (leading, interleaved, or trailing).
+    env_parsed = _parse_request_envelope(txt)
+    if raw_stripped.startswith("<environment_context>") and not (env_parsed and env_parsed[0].get("USER_REQUEST")):
+        return None, ts
+    chosen: str | None = None
+    if env_parsed is not None and (env_parsed[1] > 0 or env_parsed[2] > 0):
+        envelope_blocks = env_parsed[0]
+        for prio_tag in REQUEST_TAG_PRIORITY:
+            for raw_inner in envelope_blocks.get(prio_tag, ()):
+                cand = _strip_outer_tool_metadata(raw_inner, preserve_short_examples=False)
+                if cand and not cand.lstrip().startswith(MACHINE_NOISE_PREFIXES):
+                    chosen = cand
+                    break
+            if chosen:
+                break
+        if not chosen:
+            return None, ts
+    else:
+        stripped_candidate = _strip_outer_tool_metadata(txt, preserve_short_examples=False)
+        # A context trailer can follow a request with plain text before its opening tag.
+        if env_parsed is None and "<USER_REQUEST>" in stripped_candidate:
+            code_ranges = _code_span_ranges(stripped_candidate)
+            request_start = None
+            for boundary in _USER_REQUEST_BOUNDARY_RE.finditer(stripped_candidate):
+                if _in_ranges(boundary.start(), code_ranges):
+                    continue
+                if boundary.group() == "<USER_REQUEST>":
+                    if request_start is None:
+                        request_start = boundary.end()
+                elif request_start is not None:
+                    if typ == "USER_INPUT" or _USER_REQUEST_CONTEXT_RE.match(stripped_candidate, boundary.end()):
+                        chosen = stripped_candidate[request_start:boundary.start()].strip()
+                        break
+                    request_start = None
+        if chosen is None:
+            if _PAIRED_REQUEST_EXAMPLE_RE.search(stripped_candidate):
+                # A paired request example can accompany short inline metadata examples.
+                chosen = _strip_outer_tool_metadata(txt, preserve_short_examples=True)
+            else:
+                chosen = stripped_candidate
+
+    if not chosen or chosen.lstrip().startswith(MACHINE_NOISE_PREFIXES):
+        return None, ts
+    return chosen, ts
 
 
 def iter_default_roots() -> list[tuple[str, pathlib.Path]]:
@@ -240,21 +483,23 @@ def iter_session_files(
 def read_objects_from_session_file(fp: pathlib.Path) -> Iterable[dict]:
     if fp.suffix == ".json":
         try:
-            data = json.loads(fp.read_text(encoding="utf-8", errors="ignore"))
+            data = json.loads(fp.read_text(encoding="utf-8-sig", errors="ignore"))
         except (OSError, json.JSONDecodeError):
             return
         if isinstance(data, list):
             for item in data:
                 if isinstance(item, dict):
                     if "text" in item and item.get("say") == "user_feedback":
-                        yield {"role": "user", "content": str(item["text"])}
+                        yield {"role": "user", "content": str(item["text"]), "ts": item.get("ts")}
                     else:
                         yield item
         return
 
     try:
-        with fp.open("r", encoding="utf-8", errors="ignore") as f:
+        with fp.open("r", encoding="utf-8-sig", errors="ignore") as f:
             for line in f:
+                if len(line) > 524288:
+                    continue
                 line = line.strip()
                 if not line.startswith("{"):
                     continue
@@ -301,11 +546,14 @@ def mine_git_rework(repo_roots: list[pathlib.Path], since: str | None, scrub) ->
     rework_re = re.compile(r"\b(fix|revert|hotfix|bug|broken|regression|race|leak|drift)\b|(修复|回滚|修补|漏|错|崩|死锁|漂移)", re.I)
     signals: list[dict] = []
     for repo in repo_roots:
-        cmd = ["git", "-C", str(repo), "log", "-n", "300", "--no-merges", "--date=short", "--pretty=format:__COMMIT__%ad|%s", "--name-only"]
+        cmd = [
+            "git", "-C", str(repo), "log", "-n", "300", "--no-merges",
+            "--encoding=UTF-8", "--date=short", "--pretty=format:__COMMIT__%ad|%s", "--name-only",
+        ]
         if since:
-            cmd.insert(5, f"--since={since}")
+            cmd.append(f"--since={since}")
         try:
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+            res = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace", timeout=15)
         except (OSError, subprocess.TimeoutExpired):
             continue
         if res.returncode != 0 or not res.stdout.strip():
@@ -338,7 +586,7 @@ def parse_since_arg(raw: str) -> float:
     s = raw.strip()
     if len(s) == 10:
         return dt.datetime.strptime(s, "%Y-%m-%d").timestamp()
-    ts = parse_iso_timestamp(s)
+    ts = parse_iso_timestamp(s, naive_as_local=True)
     if ts is not None:
         return ts
     return dt.datetime.strptime(s, "%Y-%m-%d %H:%M").timestamp()
@@ -386,7 +634,6 @@ def main() -> None:
             roots.append(("custom", p))
 
     scrub = build_scrubber()
-    host_tag = scrub(socket.gethostname().split(".")[0])
 
     seen_hashes: set[str] = set()
     prompts: list[dict] = []
@@ -431,7 +678,7 @@ def main() -> None:
             norm_key = re.sub(r"\s+", "", clean_txt)
             if norm_key not in seen_hashes:
                 seen_hashes.add(norm_key)
-                prompts.append({"date": d_str, "agent": agent, "host": host_tag, "text": clean_txt})
+                prompts.append({"date": d_str, "agent": agent, "text": clean_txt})
                 prompts_by_agent[agent] += 1
 
         rejection_hits = [t for t in session_turns if REJECTION_CUES.search(t)]
