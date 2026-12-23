@@ -2,6 +2,8 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [日本語](README.ja.md) | **한국어**
 
+> 기본 동작이 변경되었습니다. 최신 설명은 [영문 README](README.md)를 참고하세요.
+
 > **AI 와의 고통스러운 재작업 루프를 필요할 때만 호출하는 개인 전문 용어 사전과 컨텍스트 부담 0 의 프롬프트 컴파일러로 진화시키세요.**
 
 ---

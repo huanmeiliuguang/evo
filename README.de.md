@@ -2,6 +2,8 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md) | [Français](README.fr.md) | **Deutsch** | [日本語](README.ja.md) | [한국어](README.ko.md)
 
+> Das Standardverhalten hat sich geändert. Aktueller Stand: [englische README](README.md).
+
 > **Verwandle schmerzhafte Mensch-KI-Nachbesserungsschleifen in ein mitwachsendes persönliches Fachlexikon und einen Prompt-Compiler ohne Kontext-Ballast.**
 
 ---

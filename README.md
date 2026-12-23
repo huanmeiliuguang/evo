@@ -41,13 +41,15 @@ flowchart LR
     B --> C3["Repo-Specific Facts & Commands<br>-> Project AGENTS.md (3-4KB)"]
     B --> C4["Vague Symptoms -> Solution Anchors<br>-> Evo Personal Lexicon"]
     C4 -->|"Single-Source Compile (build_index)"| D["1-Line Compact Index<br>(canonical-index.md)"]
-    E["Freeform Prompt<br>$evo request / $evo turbo request"] -->|"Dynamic Index Lookup"| D
-    D --> F{"Verify Repo Facts & rg Terms<br>Eligible for turbo fast-path?"}
-    F -->|"Default or Downgraded"| G["Output Self-Contained Directive<br>Stop at Confirmation Gate"]
-    F -->|"Eligible"| H["Print Locked Contract Header"]
-    G -->|"User Confirms"| I["Execute & Verify"]
-    H -->|"Run Local Reversible Edit Directly"| I
-    I -->|"New Real-World Lesson ($evo learn)"| C4
+    E["Freeform Prompt<br>$evo request"] --> F["Check repo, preferences & lexicon"]
+    D --> F
+    F --> K{"What kind of request?"}
+    K -->|"Question"| L1["Answer directly"]
+    K -->|"Small change"| H["Give notice, then change"]
+    K -->|"Other"| G["Plain-language card<br>with UI sketch"]
+    G -->|"User confirms"| I["Execute & verify"]
+    H --> I
+    I -->|"User corrects & agrees to record"| C4
     O["$evo ops"] --> P["Read-Only Inspection<br>4-Part Diagnostic Sheet"]
     P --> Q["Stop at Confirmation Gate<br>Wait for User Fix Selection"]
 ```
@@ -65,22 +67,23 @@ Evo refuses to dump every lesson into a glossary. Every pattern mined from past 
 
 See [references/rule-adaptation-guide.md](references/rule-adaptation-guide.md) for the full rubric.
 
-### 2. Confirmation Gate by Default & Explicit `$evo turbo`
+### 2. Classify First, Then Decide Whether to Stop
 
-`agents/openai.yaml` sets `allow_implicit_invocation: false`. `$evo` works at the start, middle, or end of a prompt, with attached screenshots, or alongside explicit writer/reviewer model requests. Both modes compile read-only first: resolve the index, check the current repo's `AGENTS.md` and target code, and pick `1–3` relevant `Canonical Terms` via `rg`. Straightforward requests stay plain—never force jargon. When asked only to update a directive, Evo refreshes the code block directly.
+`$evo` works at the start, middle, or end of a prompt. It reads the repo, your personal preference table, and the lexicon first, then acts by request type:
 
-| Invocation | Behavior After Compilation |
+| Your request | What Evo does |
 |---|---|
-| `$evo <request>` | Outputs concept mapping & pitfalls, a self-contained directive code block, and a mandatory confirmation gate. Reply to execute in the current session, tweak it, or paste the block into another window/agent. |
-| `$evo turbo <request>` | Mode A freeform requests only. Prints a compact **Locked Contract Header** (matched terms, core contract, explicit non-goals, verifiable acceptance criteria), executes local reversible changes in the current workspace, runs verification, and reports actual diffs and evidence. |
+| Question or status check | Answers directly |
+| Small, recoverable change with one reasonable reading | States its understanding in one line, makes the change, then reports what changed, how it was checked, and how to undo it |
+| UI layout or workflow, business rules, permissions, data, or anything ambiguous | Shows a plain-language confirmation card and waits |
 
-`turbo` **fails closed** (downgrades to standard confirmation) whenever it encounters production or remote writes, destructive data or Git actions (`reset --hard`, `push`, remote edits), public publishing, external messages, significant cost, material ambiguity, conflicts with uncommitted manual edits, out-of-workspace writes, or irreversible actions.
+The card covers five things: what I think you want, what you will see (with a sketch for UI work), what is out of scope, what I am guessing, and what you need to decide. Guesses never become requirements. The full technical directive is generated only when you ask for it, switch windows, or delegate to another model.
 
-Combining `turbo` with any of the six presets (or aliases) or `rules-audit` explains the downgrade and runs the standard read-only output with a confirmation gate. Combining `turbo` with `init`, `mine`, or `learn` stops and asks you to use the base command.
+Deleting or overwriting data, destructive Git, push, deploy, production writes, external messages, and paid actions never count as small changes. "Don't execute yet" means no files change.
 
-- `$evo Replace internal field names in Settings errors with user-friendly messages` → Compiles the directive and stops for confirmation.
-- `$evo turbo Replace internal field names in Settings errors with user-friendly messages` → If eligible, prints the locked contract header, updates copy, verifies, and reports evidence.
-- `$evo turbo Restart the production service` → Involves production writes; downgrades to standard confirmation gate.
+`$evo turbo <request>` is advance consent to proceed, including UI changes that carry none of those risks. Combined with a preset or `rules-audit`, it stays read-only.
+
+After you correct it, Evo offers to record the lesson and writes only if you agree. Cross-project product taste goes to `<knowledgeDir>/concepts/evo-preferences.md`; technical pitfalls go to the lexicon.
 
 ### 3. Six High-Frequency Lifecycle & Ops Presets
 
@@ -95,56 +98,31 @@ Beyond freeform compilation, Evo bundles six on-demand preset protocols for recu
 | `$evo handoff` / `evo 移交` | Moving to a fresh context window or delegating to another agent without losing constraints or getting fake "done" reports | Stateless 6-element handoff packet (absolute paths & `SHA` + ruled-out dead ends + **Hard Contract vs. Soft Playbook split** + `Receipt-to-Diff` reconciliation template) |
 | `$evo closeout` / `evo 收口` | Pre-release finish line: avoiding regressions, UI jargon leaks, stale docs, or stray temporary files | 5-point release preflight (main-path rollback/switch / clean-room zero-jargon UI scan / evidence-tier check / SSOT minimal doc sync / temp file & stale worktree cleanup) + safe commit handoff |
 
-`ops` is strictly read-only. To apply live config, firewall, routing, mount, or service changes after diagnosis, invoke `$evo <specific change>`—or selecting a recommended fix in the same thread automatically transitions into Mode A to compile appropriate safety guardrails and stop at a confirmation gate.
+`ops` is strictly read-only. To apply live config, firewall, routing, mount, or service changes after diagnosis, invoke `$evo <specific change>`—or selecting a recommended fix in the same thread shows a confirmation card and stops again.
 
 ---
 
-## 3. Live Compilation Examples (Before → `$evo` → Compiled Directive)
+## 3. Example
 
-### Example 1: Multi-Branch Enterprise Form & Batch Processing
+**Your prompt:** `This entry page is painful to use, please fix it $evo`
 
-**Your raw prompt:**
+**Evo's confirmation card** (excerpt):
+
 ```text
-$evo I want to redesign the monthly store performance and staffing form. The cards are huge and unreadable, a single new hire missing a bank card freezes the entire payroll batch, and I don't want branch managers seeing the total bonus pool cap or they'll spend right up to the limit.
+What I think you want: make payroll entry easy, without opening a drawer.
+
+What you will see:
+ Name     Base pay
+ Zhang    [        ]   [Save row]
+ Li       [        ]   [Save row]
+                       [Save all]
+
+Out of scope: pay calculation and existing data.
+
+My guess: "painful" mainly means having to open a drawer to type a number.
+
+You decide: also enter days worked? I suggest leaving it out for now.
 ```
-
-**`$evo` compiled output:**
-> **Concept Anchors & Pitfalls:**
-> - **High-Density Data Grid Ergonomics & Progressive Disclosure**: stops the AI from wrapping operational tables in oversized marketing cards that fit 3 rows per screen;
-> - **Partial-Success Isolation, Ingest-Then-Flag & Alert-by-Exception**: stops the AI from making every column `NOT NULL` or wrapping all branches in one transaction that deadlocks on a single missing field;
-> - **Anti-Gaming Role-Scoped Information Disclosure**: stops the backend API from leaking cap totals and remaining headroom to branch-level responses.
->
-> ```markdown
-> [Aligned Directive] Refactor Monthly Branch Staffing & Performance Entry (grounded in current repo):
-> 1. Core Engineering Contracts:
->    - High-Density Data Grid Ergonomics: replace oversized cards with a compact table using sticky header + frozen employee column, `tabular-nums` alignment for currency, and Progressive Disclosure (fold confirmed/clean rows and low-frequency manual override columns by default).
->    - Partial-Success Isolation + Ingest-Then-Flag: isolate batch readiness per branch/employee so one incomplete store never blocks finished stores; classify late-arriving fields (bank card) as soft-missing (persist submitted data in "recorded / pending document" state with a dedicated top-up slot) and enforce Alert-by-Exception (highlight only real deltas; allow frontline explanations escalated to HQ).
->    - Anti-Gaming Role-Scoped Disclosure: strip bonus pool caps and remaining balance at the API response layer for branch roles (return only boolean `within_cap / exceeded`); expose full pool totals and auditable override escape hatches to HQ reviewers only (recording before/after/actor snapshots).
->    - UI Copy Isolation: use plain operational language in all store/HR labels, prompts, and errors—zero internal field names or engineering jargon.
-> 2. Explicit Non-Goals:
->    - Do not introduce a custom formula DSL or alter historical locked payroll snapshots.
-> 3. Verification & Acceptance Criteria:
->    - Add concurrent fixtures ("Store A complete", "Store B 1 employee missing bank card", "Store C exceeds bonus cap") verifying Store A advances independently, Store B persists and tops up cleanly, branch network responses leak zero cap values, plus desktop screenshot review of above-the-fold density.
-> ```
->
-> Proceed with this aligned directive in the current session? (Reply "execute" to start / reply with adjustments / or copy the block to another window)
-
----
-
-### Example 2: AIGC Character Video & Voiceover Pipeline
-
-**Your raw prompt:**
-```text
-$evo Character video test runs are way too slow, the mascot's face mutates when it blinks and turns around at 6s, and our carefully corrected domain terms in the voiceover get mispronounced again after passing through the video model.
-```
-
-**`$evo` compiled output:**
-> **Concept Anchors & Pitfalls:**
-> - **Proxy-First Iterative Rendering & Quality-Gated Upscaling** + **Zero-VRAM Recipe Preflight**: prevents burning GPU hours on full-resolution upscaling during test loops;
-> - **First-Last Frame Conditioning & Prior-Reset Guard**: prevents single-keyframe I2V from snapping back to generic photorealistic priors during occlusions/blinks;
-> - **Authoritative Audio & Passthrough Remux**: locks the verified TTS track as sole audio truth and remuxes losslessly (`-c:a copy`) instead of letting the video model re-synthesize speech.
->
-> *(Outputs self-contained directive block + stops at confirmation gate)*
 
 ---
 
@@ -214,6 +192,7 @@ evo/
 ├── agents/
 │   └── openai.yaml                       # Explicit invocation lock (allow_implicit_invocation: false)
 ├── references/
+│   ├── commands.md                       # turbo, directive format, learn, mining and audit commands
 │   ├── lifecycle-presets.md              # 6 on-demand lifecycle & ops presets (status / kickoff / checkup / ops / handoff / closeout)
 │   ├── init-and-mining-guide.md          # Day-0 mining, pure-human extraction & lexicon distillation SOP
 │   ├── rule-adaptation-guide.md          # 4-Way Triage Funnel: global rules / project AGENTS.md / code gates

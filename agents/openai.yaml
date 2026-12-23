@@ -1,7 +1,7 @@
 interface:
   display_name: "Evo (进化论 · ToE)"
-  short_description: "显式编译白话与六大预置，默认确认。$evo turbo 仅直通合格的本地可逆自由需求，ops 专用于只读巡检排障。支持会话挖矿与规则去重。"
-  default_prompt: "Use $evo to align my plain-language request against the canonical lexicon, compile a self-contained executable directive, and ask for my confirmation before acting."
+  short_description: "动工前防误解：提问直接答，小改动告知后直接做，其他先出白话确认卡（界面附草图）。另有六大预置、挖矿、收录与规则审计。"
+  default_prompt: "Use $evo to check my plain-language request against the repo and my preferences, then answer, make a small change with notice, or show a plain-language card and wait."
 
 policy:
   allow_implicit_invocation: false

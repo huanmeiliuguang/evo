@@ -2,6 +2,8 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md) | **Français** | [Deutsch](README.de.md) | [日本語](README.ja.md) | [한국어](README.ko.md)
 
+> Le comportement par défaut a changé : voir le [README anglais](README.md) pour la version à jour.
+
 > **Transformez vos allers-retours pénibles avec l'IA en un lexique canonique personnel évolutif et un compilateur de directives sans surcharge de contexte.**
 
 ---

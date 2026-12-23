@@ -2,6 +2,8 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | **日本語** | [한국어](README.ko.md)
 
+> 既定の動作が変わりました。最新の説明は[英語版 README](README.md) を参照してください。
+
 > **人間と AI の泥沼なやり直しループを、呼び出せば即座に効く個人の専門語彙辞書とゼロ肥大化プロンプトコンパイラへ進化させる。**
 
 ---
