@@ -276,3 +276,88 @@ test("build_index --check enforces 15-row preferences limit and valid table stru
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("anti-bloat gates: build_index rejects >100 entries and >60/150 char trigger/contract", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "evo-metabolism-gate-"));
+  try {
+    const knowledgeDir = join(tmp, "knowledge");
+    const conceptsDir = join(knowledgeDir, "concepts");
+    const indexOut = join(conceptsDir, "evo-canonical-index.md");
+    mkdirSync(conceptsDir, { recursive: true });
+
+    // 1. Over 100 entries (test with EVO_MAX_ENTRIES=2 for speed, then verify default 100 via 101 entries)
+    const blocks101 = Array.from(
+      { length: 101 },
+      (_, i) => `#### ${i + 1}. 术语${i + 1}（\`Term-${i + 1}\`）\n- **白话触发**：短触发${i + 1}\n- **对 AI 沟通句式**：“短契约${i + 1}。”`
+    ).join("\n\n");
+    writeFileSync(join(conceptsDir, "big-glossary.md"), `# 满载测试\n\n### 一、核心\n\n${blocks101}\n`, "utf8");
+    assert.throws(
+      () => runNode(buildPath, ["--source", knowledgeDir, "--out", indexOut]),
+      /Index entry limit exceeded \(101 > 100\)/
+    );
+
+    // 2. Over 60-char trigger & over 150-char contract
+    const longSym = "太".repeat(65);
+    const longCon = "契".repeat(155);
+    writeFileSync(
+      join(conceptsDir, "big-glossary.md"),
+      `# 超长测试\n\n### 一、核心\n\n#### 1. 超长条目（\`Too-Long\`）\n- **白话触发**：${longSym}\n- **对 AI 沟通句式**：“${longCon}”\n`,
+      "utf8"
+    );
+    assert.throws(
+      () => runNode(buildPath, ["--source", knowledgeDir, "--out", indexOut]),
+      /Entry trigger length exceeded[\s\S]*Entry contract length exceeded/
+    );
+
+    // 3. Valid concise entry passes
+    writeFileSync(
+      join(conceptsDir, "big-glossary.md"),
+      `# 合规测试\n\n### 一、核心\n\n#### 1. 精炼条目（\`Concise-Term\`）\n- **白话触发**：简短清晰的白话触发\n- **对 AI 沟通句式**：“简短清晰的一锤定音契约。”\n`,
+      "utf8"
+    );
+    const built = runNode(buildPath, ["--source", knowledgeDir, "--out", indexOut]);
+    assert.match(built, /Built /);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("ledger clean previews cleanable rows without mutating and only removes them on --apply", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "evo-ledger-clean-"));
+  try {
+    const ledgerFile = join(tmp, "evo-ledger.md");
+    const env = { EVO_CONFIG: join(tmp, "missing-config.json") };
+
+    // L01: stale 1x (>120d old)
+    runNode(cliPath, ["ledger", "add", "--lesson", "偶发旧错", "--date", "2026-06-01", "--file", ledgerFile], env);
+    // L02: promoted to check (cleanable immediately)
+    runNode(cliPath, ["ledger", "add", "--lesson", "已变代码检查的坑", "--date", "2026-12-20", "--file", ledgerFile], env);
+    runNode(cliPath, ["ledger", "promote", "L02", "--to", "check", "--where", "tests/a.test.js", "--date", "2026-12-25", "--file", ledgerFile], env);
+    // L03: recent active 1x (must stay)
+    runNode(cliPath, ["ledger", "add", "--lesson", "近期还在观察的教训", "--date", "2026-12-30", "--file", ledgerFile], env);
+
+    // Append manual note to verify --apply preserves it
+    writeFileSync(ledgerFile, `${readFileSync(ledgerFile, "utf8")}\n## 备注\n保留这段手写备注。\n`, "utf8");
+
+    // Dry-run must NOT mutate file
+    const dryJson = JSON.parse(
+      runNode(cliPath, ["ledger", "clean", "--date", "2027-01-01", "--file", ledgerFile, "--json"], env)
+    );
+    assert.equal(dryJson.applied, false);
+    assert.equal(dryJson.candidates.length, 2);
+    assert.equal(parseLedger(ledgerFile).rows.length, 3);
+
+    // --apply removes L01 and L02, keeps L03 and manual note
+    const applyJson = JSON.parse(
+      runNode(cliPath, ["ledger", "clean", "--apply", "--date", "2027-01-01", "--file", ledgerFile, "--json"], env)
+    );
+    assert.equal(applyJson.applied, true);
+    assert.equal(applyJson.removedCount, 2);
+    const remaining = parseLedger(ledgerFile);
+    assert.equal(remaining.rows.length, 1);
+    assert.equal(remaining.rows[0].id, "L03");
+    assert.match(readFileSync(ledgerFile, "utf8"), /保留这段手写备注。/);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

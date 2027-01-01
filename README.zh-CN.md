@@ -174,10 +174,10 @@ $evo init
 
 一套活词典如果只增不减、或者手改两处，很快就会腐化。Evo 通过三项机制保证长期干净：
 
-1. **单源编译防双写漂移（[scripts/build_index.mjs](scripts/build_index.mjs)）**
-   人类可读的分卷 Markdown 词典是**唯一编辑源**；Agent 检索用的 `evo-canonical-index.md` 由 `node scripts/build_index.mjs` 自动抽取生成（支持 `--check` 接入 CI 或仓库契约检查，自动校验锚点行号有效、无重复 ID、`SKILL.md ≤ 4 KB`）。
-2. **同义合并优先于新增（`$evo learn` / `$evo 收录`）**
-   实战中打赢一场新拉锯战后调用 `$evo learn` 时，若底层工程机制已在词典中存在、只是多了一种新的白话痛感表达，**只将新白话追加进原词条触发列**，不新建重复词条，词库越用命中率越高而体积不膨胀。
+1. **单源编译与防膨胀硬门禁（[scripts/build_index.mjs](scripts/build_index.mjs)）**
+   人类可读 Markdown 词典是**唯一编辑源**。`node scripts/build_index.mjs` 自动编译 `evo-canonical-index.md` 并硬性拦截四项上限：`SKILL.md ≤ 4 KB`、偏好表 `≤ 15` 条、词典总数 `≤ 100` 条、单条触发 `≤ 60` 字且句式 `≤ 150` 字，防止为了躲条数上限把多条捆成一条。
+2. **一进一出代谢与清理出口（`$evo learn` + `ledger clean`）**
+   周期增量挖矿 `$evo mine` 的候选先入台账，不批量直灌词典；新增前先跑 `lookup` 查近亲能并就并，满 100 条走“一进一出”（资金、数据丢失、安全、不可逆保命条不作首选淘汰）；下沉成代码检查（`promote --to check`）后同步删原词条；台账用 `evo_cli.mjs ledger clean [--apply]` 预览并清理已结案或超期未复发行。
 3. **周期增量挖矿与规则去重（`--since auto` + `$evo rules-audit`）**
    每月或重型里程碑收口后运行 `mine_human_dialogues.py --since auto --out ~/.config/evo/mining_output`（自动读取 `last_mine.json` 水位，把增量产物写入 `<out>/runs/inc_<时间戳>/` 绝不覆盖旧全量原矿，亦支持手写 `YYYY-MM-DD` 或 ISO-8601 时间戳），只扫新增消息中的连续返工片段；并可用 `$evo rules-audit` 定期检查全局规则与项目 `AGENTS.md` 是否出现新的重复堆积。
 

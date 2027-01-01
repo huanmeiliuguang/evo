@@ -5,10 +5,11 @@
  * Subcommands:
  *   lookup <query...> [--top N] [--prefs] [--json] [--index <path>] [--knowledge <dir>] [--cwd <dir>]
  *   doctor [--json] [--knowledge <dir>] [--cwd <dir>]
- *   ledger status [--file <path>] [--json]
+ *   ledger status [--file <path>] [--date <YYYY-MM-DD>] [--json]
  *   ledger search <query...> [--file <path>] [--json]
  *   ledger add --lesson "<text>" [--trigger "<text>"] [--scope "<scope>"] [--bump <id>] [--file <path>]
  *   ledger promote <id> --to <pref|glossary|rule|check> [--where "<path>"] [--file <path>]
+ *   ledger clean [--apply] [--file <path>] [--date <YYYY-MM-DD>] [--json]
  */
 
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -21,6 +22,9 @@ const skillDir = resolve(scriptDir, "..");
 const realSkillDir = realpathSync(skillDir);
 const SKILL_MAX_BYTES = 4096;
 const PREFS_MAX_ROWS = 15;
+const DEFAULT_MAX_ENTRIES = 100;
+const STALE_RECORDED_DAYS = 120;
+const STALE_PROMOTED_DAYS = 180;
 
 const SYNONYM_GROUPS = [
   ["卡住", "卡死", "停摆", "阻塞", "挂起", "堵死", "拖死", "跑不动", "缺件", "缺失", "缺资料", "block", "blocked", "deadlock", "hang", "stuck", "starvation"],
@@ -575,24 +579,44 @@ export function searchLedgerRows(rows, query, { top = 3 } = {}) {
   return hits.slice(0, top);
 }
 
-function summarizeLedger(rows) {
+function daysBetweenIso(fromDateStr, toDateStr) {
+  const m1 = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(fromDateStr || "").trim());
+  const m2 = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(toDateStr || "").trim());
+  if (!m1 || !m2) return null;
+  const t1 = Date.UTC(Number(m1[1]), Number(m1[2]) - 1, Number(m1[3]));
+  const t2 = Date.UTC(Number(m2[1]), Number(m2[2]) - 1, Number(m2[3]));
+  return Math.floor((t2 - t1) / 86400000);
+}
+
+function summarizeLedger(rows, refDateStr = todayLocalIso()) {
   let recordedOnly = 0;
   let inRules = 0;
   let hasCheck = 0;
   const readyToPromote = [];
   const readyForCheck = [];
+  const cleanCandidates = [];
   for (const r of rows) {
+    const ageDays = daysBetweenIso(r.date, refDateStr);
     if (r.status === "有检查") {
       hasCheck++;
+      cleanCandidates.push({ row: r, reason: "已下沉为代码/脚本检查，可结案清理" });
     } else if (r.status === "只记了") {
       recordedOnly++;
-      if (r.count >= 2) readyToPromote.push(r);
+      if (r.count >= 2) {
+        readyToPromote.push(r);
+      } else if (ageDays !== null && ageDays >= STALE_RECORDED_DAYS) {
+        cleanCandidates.push({ row: r, reason: `已超 ${ageDays} 天（>=${STALE_RECORDED_DAYS} 天）仅 1 次未复发` });
+      }
     } else {
       inRules++;
-      if (r.count >= 3) readyForCheck.push(r);
+      if (r.count >= 3) {
+        readyForCheck.push(r);
+      } else if (ageDays !== null && ageDays >= STALE_PROMOTED_DAYS) {
+        cleanCandidates.push({ row: r, reason: `已升格超 ${ageDays} 天（>=${STALE_PROMOTED_DAYS} 天）未再复发` });
+      }
     }
   }
-  return { total: rows.length, recordedOnly, inRules, hasCheck, readyToPromote, readyForCheck };
+  return { total: rows.length, recordedOnly, inRules, hasCheck, readyToPromote, readyForCheck, cleanCandidates };
 }
 
 function detectLogRoots() {
@@ -724,9 +748,13 @@ function cmdDoctor(flags) {
   const skillMdPath = join(skillDir, "SKILL.md");
   const skillBytes = existsSync(skillMdPath) ? Buffer.byteLength(readUtf8(skillMdPath), "utf8") : 0;
   const entries = existsSync(ctx.indexPath) ? parseIndexEntries(ctx.indexPath) : [];
+  const maxEntries =
+    Number.parseInt(process.env.EVO_MAX_ENTRIES || "", 10) ||
+    Number.parseInt(String(ctx.cfg.data.maxEntries || ""), 10) ||
+    DEFAULT_MAX_ENTRIES;
   const prefs = parsePreferencesTable(ctx.preferencesPath);
   const ledger = parseLedger(ctx.ledgerPath);
-  const ledgerSummary = summarizeLedger(ledger.rows);
+  const ledgerSummary = summarizeLedger(ledger.rows, flags.date || todayLocalIso());
   const logRoots = detectLogRoots();
 
   const mineWatermarkPath = join(homedir(), ".config", "evo", "mining_output", "last_mine.json");
@@ -751,7 +779,14 @@ function cmdDoctor(flags) {
     skillMdBytes: skillBytes,
     skillMdBudgetOk: skillBytes > 0 && skillBytes <= SKILL_MAX_BYTES,
     config: { path: ctx.cfg.cfgPath, exists: ctx.cfg.exists, error: ctx.cfg.error },
-    index: { path: ctx.indexPath, source: ctx.indexSource, entries: entries.length, updatedAt: indexMtime },
+    index: {
+      path: ctx.indexPath,
+      source: ctx.indexSource,
+      entries: entries.length,
+      maxEntries,
+      budgetOk: entries.length <= maxEntries,
+      updatedAt: indexMtime,
+    },
     preferences: {
       path: ctx.preferencesPath,
       exists: prefs.exists,
@@ -778,7 +813,9 @@ function cmdDoctor(flags) {
   console.log("Evo Doctor Report");
   console.log(`- SKILL.md: ${skillBytes}B / ${SKILL_MAX_BYTES}B (${report.skillMdBudgetOk ? "OK" : "OVER BUDGET"})`);
   console.log(`- Config: ${ctx.cfg.cfgPath} (${ctx.cfg.exists ? (ctx.cfg.error ? `ERROR: ${ctx.cfg.error}` : "OK") : "not configured, using fallback"})`);
-  console.log(`- Index: ${ctx.indexPath} [${ctx.indexSource}] (${entries.length} entries)`);
+  console.log(
+    `- Index: ${ctx.indexPath} [${ctx.indexSource}] (${entries.length}/${maxEntries} entries, ${entries.length <= maxEntries ? "OK" : "OVER BUDGET"})`
+  );
   console.log(
     `- Preferences: ${prefs.exists ? `${ctx.preferencesPath} (${prefs.rows.length}/${PREFS_MAX_ROWS}, ${prefs.valid ? "OK" : `INVALID: ${prefs.errors.join("; ")}`})` : "none"}`
   );
@@ -793,6 +830,9 @@ function cmdDoctor(flags) {
   }
   if (ledgerSummary.readyForCheck.length > 0) {
     console.log(`  * Consider turning into code check (>=3x, already in rules): ${ledgerSummary.readyForCheck.map((r) => `${r.id}(${r.count}x)`).join(", ")}`);
+  }
+  if (ledgerSummary.cleanCandidates.length > 0) {
+    console.log(`  * Cleanable ledger rows (${ledgerSummary.cleanCandidates.length}): run \`ledger clean\` to review`);
   }
   const activeRoots = report.logSourcesDetected.map((r) => `${r.name}`).join(", ") || "none";
   console.log(`- Detected AI log roots: ${activeRoots}`);
@@ -818,19 +858,68 @@ function cmdLedger(positional, flags) {
   const parsed = parseLedger(ledgerPath);
 
   if (action === "status") {
-    const summary = summarizeLedger(parsed.rows);
+    const summary = summarizeLedger(parsed.rows, flags.date || todayLocalIso());
     if (flags.json) {
       console.log(JSON.stringify({ ledgerPath, exists: parsed.exists, ...summary }, null, 2));
       return;
     }
     console.log(
-      `Ledger: ${ledgerPath} (${parsed.exists ? "exists" : "not created yet"}) | total=${summary.total} (只记了=${summary.recordedOnly}, 进规则/词典=${summary.inRules}, 有检查=${summary.hasCheck})`
+      `Ledger: ${ledgerPath} (${parsed.exists ? "exists" : "not created yet"}) | total=${summary.total} (只记了=${summary.recordedOnly}, 进规则/词典=${summary.inRules}, 有检查=${summary.hasCheck}, 可清理=${summary.cleanCandidates.length})`
     );
     for (const r of summary.readyToPromote) {
       console.log(`  [UPGRADE -> RULE/PREF/GLOSSARY] ${r.id} (${r.count}x): ${r.lesson}`);
     }
     for (const r of summary.readyForCheck) {
       console.log(`  [UPGRADE -> CODE CHECK] ${r.id} (${r.count}x, ${r.status}): ${r.lesson}`);
+    }
+    for (const c of summary.cleanCandidates) {
+      console.log(`  [CLEANABLE] ${c.row.id} (${c.row.date}, ${c.row.status}): ${c.reason} — ${c.row.lesson}`);
+    }
+    return;
+  }
+
+  if (action === "clean") {
+    const refDate = flags.date || todayLocalIso();
+    const summary = summarizeLedger(parsed.rows, refDate);
+    const removeIds = new Set(summary.cleanCandidates.map((c) => c.row.id));
+    if (flags.apply && removeIds.size > 0) {
+      parsed.rows = parsed.rows.filter((r) => !removeIds.has(r.id));
+      parsed.items = parsed.items.filter((it) => it.kind !== "row" || !removeIds.has(it.row.id));
+      writeLedger(ledgerPath, parsed);
+    }
+    if (flags.json) {
+      console.log(
+        JSON.stringify(
+          {
+            ledgerPath,
+            applied: Boolean(flags.apply),
+            removedCount: flags.apply ? removeIds.size : 0,
+            candidates: summary.cleanCandidates.map((c) => ({
+              id: c.row.id,
+              date: c.row.date,
+              status: c.row.status,
+              count: c.row.count,
+              lesson: c.row.lesson,
+              reason: c.reason,
+            })),
+          },
+          null,
+          2
+        )
+      );
+      return;
+    }
+    if (summary.cleanCandidates.length === 0) {
+      console.log(`Ledger clean: 0 cleanable rows in ${ledgerPath}.`);
+      return;
+    }
+    if (flags.apply) {
+      console.log(`Cleaned ${removeIds.size} row(s) from ${ledgerPath}: ${[...removeIds].join(", ")}`);
+    } else {
+      console.log(`Cleanable candidates (${summary.cleanCandidates.length}) in ${ledgerPath} (dry-run; pass --apply to remove):`);
+      for (const c of summary.cleanCandidates) {
+        console.log(`- [${c.row.id}] (${c.row.date} | ${c.row.count}x | ${c.row.status}) ${c.row.lesson} — ${c.reason}`);
+      }
     }
     return;
   }
@@ -937,7 +1026,11 @@ function cmdLedger(positional, flags) {
     target.date = flags.date || todayLocalIso();
     if (flags.where) target.where = String(flags.where).trim();
     writeLedger(ledgerPath, parsed);
-    console.log(`Promoted [${target.id}] -> ${target.status} (${target.where}).`);
+    const extra =
+      to === "check"
+        ? " If a matching glossary entry exists, delete it and rebuild the index so rules live in code only."
+        : "";
+    console.log(`Promoted [${target.id}] -> ${target.status} (${target.where}).${extra}`);
     return;
   }
 
@@ -954,7 +1047,7 @@ function main() {
         "Evo CLI (zero-dependency local helper)",
         "  node scripts/evo_cli.mjs lookup <query...> [--top 5] [--prefs] [--json]",
         "  node scripts/evo_cli.mjs doctor [--json]",
-        "  node scripts/evo_cli.mjs ledger <status|search|add|promote> [...]",
+        "  node scripts/evo_cli.mjs ledger <status|search|add|promote|clean> [...]",
       ].join("\n")
     );
     return;

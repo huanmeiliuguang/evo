@@ -70,12 +70,14 @@ python3 <evo 目录>/scripts/mine_human_dialogues.py \
 4. 对判入 [EVO_LEXICON] 的条目，匹配国际通行的中英双锚定标准专业术语（Canonical Term）与 2～3 条可验收硬契约。
 ```
 
-### 第 4 步：合入个人词典 Markdown 并单源重编索引
+### 第 4 步：按门槛入账 / 合入词典并单源重编索引
 
-经用户确认后，将蒸馏出的专属词条并入 `<knowledgeDir>/concepts/*-glossary.md`（同底层机制优先并入既有词条的白话触发列，新机制追加编号小节），运行编译器刷新单行索引：
+- **周期增量挖矿（`$evo mine`）禁止批量直写词典**：挖出的跨项目候选先记入个人纠错台账（初始次数按证据里出现的不同会话数记，最多记 `2`）；只有确认跨项目反复出现、且先用 `evo_cli.mjs lookup` 排重过的条目，才经用户确认升格进 `<knowledgeDir>/concepts/*-glossary.md`（优先并入既有词条的白话触发列；单条触发 ≤ 60 字、句式 ≤ 150 字；总索引硬上限 100 条，满额走一进一出）。
+- **Day-0 首日初始化（`$evo init`）**：可直接把蒸馏出的首批核心词条写入个人词典母本，同样受 100 条总数与单条字数上限约束。
+- 每次修改词典后运行编译器刷新并校验单行索引：
 
 ```bash
-node ~/.agents/skills/evo/scripts/build_index.mjs
+node <evo 目录>/scripts/build_index.mjs
 ```
 
 ---

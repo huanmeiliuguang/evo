@@ -350,7 +350,21 @@ const outPath = resolve(
 const standaloneFallback = checkOnly && !explicitSource && !existsSync(outPath) && !isKnowledgeRootDir(sourceDir);
 
 const SKILL_MAX_BYTES = 4096;
+const MAX_INDEX_ENTRIES =
+  Number.parseInt(process.env.EVO_MAX_ENTRIES || "", 10) ||
+  Number.parseInt(String(evoCfg.maxEntries || ""), 10) ||
+  100;
+const MAX_SYMPTOM_CHARS =
+  Number.parseInt(process.env.EVO_MAX_SYMPTOM_CHARS || "", 10) ||
+  Number.parseInt(String(evoCfg.maxSymptomChars || ""), 10) ||
+  60;
+const MAX_CONTRACT_CHARS =
+  Number.parseInt(process.env.EVO_MAX_CONTRACT_CHARS || "", 10) ||
+  Number.parseInt(String(evoCfg.maxContractChars || ""), 10) ||
+  150;
+const charLen = (s) => Array.from(String(s || "")).length;
 const failures = [];
+const compiledEntryMeta = [];
 
 // 1. Validate SKILL.md budget & built-in starter-canonical-index.md
 const skillMdPath = join(skillDir, "SKILL.md");
@@ -520,7 +534,9 @@ function parseGlossaryVolume(filePath, volPrefix, raw) {
       if (!det) continue;
       const id = `${volPrefix}-${String(idx).padStart(2, "0")}`;
       const contract = det.contract || "按详版词条约束边界与禁止反模式实施";
-      entries.push(`- \`[${id}]\` | ${det.symptom} | **${det.heading}** | ${contract} | \`${relFromOut}#L${det.line}\``);
+      const coord = `${relFromOut}#L${det.line}`;
+      compiledEntryMeta.push({ id, symptom: det.symptom, contract, coord });
+      entries.push(`- \`[${id}]\` | ${det.symptom} | **${det.heading}** | ${contract} | \`${coord}\``);
     }
     return entries;
   }
@@ -739,12 +755,14 @@ function parseGlossaryVolume(filePath, volPrefix, raw) {
     if (anchorLine < 1 || anchorLine > lines.length) {
       failures.push(`Invalid line anchor ${relFromOut}#L${anchorLine} for ${id}`);
     }
-    entries.push(`- \`[${id}]\` | ${symptom} | **${det.heading}** | ${contract} | \`${relFromOut}#L${anchorLine}\``);
+    const coord = `${relFromOut}#L${anchorLine}`;
+    compiledEntryMeta.push({ id, symptom, contract, coord });
+    entries.push(`- \`[${id}]\` | ${symptom} | **${det.heading}** | ${contract} | \`${coord}\``);
   }
   return entries;
 }
 
-// Domain/Architecture/UX/Media macro disambiguators from Playbook Section 3 (excluding pure global chat/git rules)
+// Core domain/architecture/UX/media macro disambiguators (excluding entries covered by global rules or preferences)
 const DOMAIN_MACRO_IDS = new Set([
   "A4",
   "A5",
@@ -752,7 +770,6 @@ const DOMAIN_MACRO_IDS = new Set([
   "B2",
   "B3",
   "B4",
-  "B6",
   "C1",
   "C2",
   "C3",
@@ -763,10 +780,6 @@ const DOMAIN_MACRO_IDS = new Set([
   "D5",
   "E1",
   "E2",
-  "E3",
-  "F1",
-  "F2",
-  "F3",
   "F4",
   "F5",
 ]);
@@ -783,12 +796,19 @@ function parsePlaybookMacros(playbookPath) {
     const cells = splitTableRow(ln);
     if (cells.length >= 5 && DOMAIN_MACRO_IDS.has(cells[0])) {
       const code = `M-${cells[0]}`;
-      const phrase = cells[1].replace(/（[^）]*）$/g, "").trim();
+      const phrase = cells[1]
+        .replace(/\s*\/\s*（[^）]*）\s*$/g, "")
+        .replace(/（[^）]*）$/g, "")
+        .replace(/^[“"]+|[”"]+$/g, "")
+        .trim();
       const trap = cells[2];
       const term = cells[3];
       const contract = cells[4];
+      const combinedContract = `禁：${trap} 契约：${contract}`;
+      const coord = `${relFromOut}#L${i + 1}`;
+      compiledEntryMeta.push({ id: code, symptom: phrase, contract: combinedContract, coord });
       out.push(
-        `- \`[${code}]\` | ${phrase} | **${term}** | 禁：${trap} 契约：${contract} | \`${relFromOut}#L${i + 1}\``
+        `- \`[${code}]\` | ${phrase} | **${term}** | ${combinedContract} | \`${coord}\``
       );
     }
   }
@@ -845,6 +865,36 @@ for (const m of compiled.matchAll(/^- `\[([A-Z0-9-]+)\]`/gm)) {
 }
 if (allIds.size === 0) {
   failures.push(`Compiled Evo index has 0 entries under ${sourceDir}; refusing to write or validate an empty index.`);
+}
+
+// Capacity & per-entry length gates (anti-bloat metabolism)
+if (allIds.size > MAX_INDEX_ENTRIES) {
+  const longest5 = [...compiledEntryMeta]
+    .sort((a, b) => charLen(b.symptom) + charLen(b.contract) - (charLen(a.symptom) + charLen(a.contract)))
+    .slice(0, 5)
+    .map((e) => `${e.id}(${charLen(e.symptom)}/${charLen(e.contract)})`)
+    .join(", ");
+  failures.push(
+    `Index entry limit exceeded (${allIds.size} > ${MAX_INDEX_ENTRIES}); merge synonyms, drop single-project entries, or swap 1-in-1-out. Longest 5: ${longest5}`
+  );
+}
+const overSymptom = compiledEntryMeta.filter((e) => charLen(e.symptom) > MAX_SYMPTOM_CHARS);
+if (overSymptom.length > 0) {
+  const top5 = [...overSymptom]
+    .sort((a, b) => charLen(b.symptom) - charLen(a.symptom))
+    .slice(0, 5)
+    .map((e) => `${e.id}(${charLen(e.symptom)}>${MAX_SYMPTOM_CHARS} @ ${e.coord})`)
+    .join(", ");
+  failures.push(`Entry trigger length exceeded (${overSymptom.length} entries > ${MAX_SYMPTOM_CHARS} chars): ${top5}`);
+}
+const overContract = compiledEntryMeta.filter((e) => charLen(e.contract) > MAX_CONTRACT_CHARS);
+if (overContract.length > 0) {
+  const top5 = [...overContract]
+    .sort((a, b) => charLen(b.contract) - charLen(a.contract))
+    .slice(0, 5)
+    .map((e) => `${e.id}(${charLen(e.contract)}>${MAX_CONTRACT_CHARS} @ ${e.coord})`)
+    .join(", ");
+  failures.push(`Entry contract length exceeded (${overContract.length} entries > ${MAX_CONTRACT_CHARS} chars): ${top5}`);
 }
 
 if (failures.length > 0) {

@@ -172,10 +172,10 @@ Right after cloning—without running a single setup script—you can invoke `$e
 
 A living lexicon decays quickly if it only grows or gets edited in two places. Evo enforces three safeguards:
 
-1. **Single-Source Compilation ([scripts/build_index.mjs](scripts/build_index.mjs))**
-   Human-readable Markdown glossaries are the **sole source of truth**. The agent-facing `evo-canonical-index.md` is compiled deterministically by `node scripts/build_index.mjs` (supports `--check` for CI/repo contracts: validates `#L` anchors, duplicate IDs, and `SKILL.md <= 4 KB`).
-2. **Merge Synonyms Before Adding Entries (`$evo learn`)**
-   When capturing a new lesson via `$evo learn`, if the underlying mechanism already exists under different wording, **append the new colloquial trigger to the existing entry** instead of creating a duplicate—raising recall without bloating index size.
+1. **Single-Source Compilation & Anti-Bloat Gates ([scripts/build_index.mjs](scripts/build_index.mjs))**
+   Human-readable Markdown glossaries are the **sole source of truth**. `node scripts/build_index.mjs` compiles `evo-canonical-index.md` and enforces hard ceilings: `SKILL.md <= 4 KiB`, preferences `<= 15` rows, lexicon `<= 100` entries, and per-entry length caps (`<= 60` trigger chars, `<= 150` contract chars) so entries stay crisp and cannot be bundled into bloated mega-rows.
+2. **1-In-1-Out Metabolism & Clear Exits (`$evo learn` + `ledger clean`)**
+   Incremental `$evo mine` candidates enter the personal ledger first rather than bulk-writing the lexicon. Before adding a lexicon entry, run `lookup` to merge into an existing synonym row; at the 100-entry cap, trade 1-in-1-out (safety/money/data-loss guards are never first to retire). When a lesson graduates to an automated code check (`promote --to check`), delete the glossary entry; review and clear closed/stale ledger rows with `evo_cli.mjs ledger clean [--apply]`.
 3. **Incremental Mining & Rule Deduplication (`--since auto` + `$evo rules-audit`)**
    After major milestones or monthly cycles, run `mine_human_dialogues.py --since auto --out ~/.config/evo/mining_output` (reads `last_mine.json` automatically and writes each incremental batch into `<out>/runs/inc_<timestamp>/` without overwriting prior full shards; explicit `YYYY-MM-DD` / ISO-8601 timestamps also work) to scan only new messages for fresh rework loops, and run `$evo rules-audit` periodically to strip drift between global rules and project `AGENTS.md`.
 

@@ -30,15 +30,18 @@
 
 | 性质 | 去处 |
 |---|---|
-| 只对一个项目成立 | 该项目的 `AGENTS.md` 或领域文档 |
-| 跨项目的产品口味（界面、命名、文案、汇报） | `<knowledgeDir>/concepts/evo-preferences.md` |
-| 跨项目的技术坑（同机制优先并入原条目白话触发列） | `<knowledgeDir>/concepts/*-glossary.md`，再运行 `node <evo 目录>/scripts/build_index.mjs` |
+| 只对一个项目成立 | 该项目的 `AGENTS.md` 或领域文档（禁入跨项目词典） |
+| 跨项目的产品口味（界面、命名、文案、汇报） | `<knowledgeDir>/concepts/evo-preferences.md`（硬上限 15 条） |
+| 跨项目的技术坑 | 先跑 `evo_cli.mjs lookup "<白话>"` 找近亲，优先并入原条目白话触发列；确需新增则写入 `<knowledgeDir>/concepts/*-glossary.md`（硬上限 100 条；单条触发 ≤ 60 字、句式 ≤ 150 字），再运行 `node <evo 目录>/scripts/build_index.mjs` |
 
-3. **进规则后仍再犯（下沉为机械检查）**：能用代码判定对错的，直接改成当前仓库的测试、Lint 或契约脚本（说明后按普通改动处理），并用 `ledger promote <编号> --to check --where "<测试路径>"` 收口，不再往文档里叠散文。
+3. **进规则后仍再犯（下沉为机械检查并清理出口）**：能用代码判定对错的，直接改成当前仓库的测试、Lint 或契约脚本（说明后按普通改动处理），用 `ledger promote <编号> --to check --where "<测试路径>"` 标明落位；若词典中曾有对应条目，同步删除并重编索引，让规则只留代码这一处。
 
-偏好表格式为 `| 场景 | 要 | 不要 |`，最多 15 条（`build_index.mjs --check` 自动校验）。满了先提出合并或淘汰哪条，由用户决定。台账与偏好表均不写入姓名、账号、密码、金额等业务或隐私数据。
+**满额与代谢规则（防无限膨胀）**：
+- 偏好表上限 **15 条**、词典总索引上限 **100 条**（单条触发 ≤ 60 字、句式 ≤ 150 字），均由 `build_index.mjs` 编译硬拦截。满额时走**一进一出**（先提出合并 / 删旧 / 下沉到单项目方案由用户拍板；涉及资金、数据丢失、安全、不可逆操作的保命条不作首选淘汰）。
+- 台账用 `node <evo 目录>/scripts/evo_cli.mjs ledger clean` 预览可清理项（已成 `有检查`、120 天仅 1 次未复发、已升格 180 天未复发），用户确认后加 `--apply` 清理，不静默删除。
+- 台账与偏好表均不写入姓名、账号、密码、金额等业务或隐私数据。
 
-没有 `knowledgeDir` 时，先提示运行 `$evo init`；日常可用 `node <evo 目录>/scripts/evo_cli.mjs doctor` 一键检查配置、偏好表、台账待升格项与本机日志源。
+没有 `knowledgeDir` 时，先提示运行 `$evo init`；日常可用 `node <evo 目录>/scripts/evo_cli.mjs doctor` 一键检查配置、上限、台账待升格/可清理项与本机日志源。
 
 ## init / mine
 
