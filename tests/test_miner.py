@@ -195,7 +195,10 @@ class TestEvoMiner(unittest.TestCase):
     def test_dispatched_filter_skips_worker_specs_but_keeps_human_long_and_short_prompts(self) -> None:
         self.assertTrue(miner.is_dispatched_worker_session(["Dispatch ID: d-123\n请修一下这个文件"]))
         self.assertTrue(miner.is_dispatched_worker_session(["你是本项目的独立复核专家，请检查 diff"]))
+        self.assertTrue(miner.is_dispatched_worker_session(["请完整阅读 /tmp/brief.md 并按要求执行"]))
         self.assertFalse(miner.is_pure_human_text("[cron] 每日巡检触发"))
+        self.assertFalse(miner.is_pure_human_text("<system-reminder>\n[SYSTEM NOTIFICATION - NOT USER INPUT]\nTask done"))
+        self.assertFalse(miner.is_pure_human_text("──── From: ORCA_SESSION_ID:ABC-123 (handoff) ────\nSubject: done"))
         self.assertFalse(miner.is_dispatched_worker_session(["你是哪个模型，帮我看看为什么报错"]))
         # Natural long single-turn human prompt (>900 chars, no machine task headings) must NOT be dropped
         long_human = "我最近在用一个后台系统，" + ("每次录入数据都很麻烦，点开抽屉填完还要再核对一次。" * 45)

@@ -53,6 +53,11 @@ MACHINE_NOISE_PREFIXES = (
     "Message ID:",
     "Dispatch ID:",
     "Task ID:",
+    "<system-reminder>",
+    "[SYSTEM NOTIFICATION",
+    "──── From: ORCA_SESSION_ID:",
+    "From: ORCA_SESSION_ID:",
+    "The user sent a new message while you were working:",
 )
 
 LEADING_METADATA_BLOCK = re.compile(
@@ -209,6 +214,9 @@ DISPATCHED_WORKER_PREFIXES = (
     "你是本项目的",
     "你是负责",
     "先完整读 ",
+    "完整读取 ",
+    "请完整阅读 ",
+    "请完整读 ",
     "From:",
     "Task ID:",
     "Dispatch ID:",
