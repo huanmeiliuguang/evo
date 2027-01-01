@@ -31,26 +31,26 @@ node ~/.agents/skills/evo/scripts/build_index.mjs --init
 2. 写入 `~/.config/evo/config.json` 绑定 `knowledgeDir` 与 `indexPath`；
 3. 编译生成首份 `evo-canonical-index.md`。
 
-### 第 2 步：运行本地零依赖脱敏采矿器（支持主流 AI 工具 + Git 返工兜底）
+### 第 2 步：运行本地零依赖脱敏采矿器（支持主流 AI 工具 + Antigravity CLI / Orca 会话 + Git 返工兜底）
 
-采矿脚本自动探测并扫描本机存在的 **Claude Code、Codex、Gemini/Antigravity、Pi、Cursor、Cline、Roo Code** 会话记录；若用户聊天记录在云端或本机日志较少，可附加 `--git-repos <代码目录>` 从本地仓库 `fix / revert / hotfix` 提交史与高频返修热点文件中补充挖矿：
+采矿脚本自动探测并扫描本机存在的 **Claude Code、Codex、Gemini/Antigravity（含 `~/.gemini/antigravity-cli/brain` 与 Orca 托管 `agy-sessions`）、Pi、Cursor、Cline、Roo Code** 会话记录（可用 `node <evo 目录>/scripts/evo_cli.mjs doctor` 提前核实探测到了哪些目录）；若用户聊天记录在云端或本机日志较少，可附加 `--git-repos <代码目录>` 从本地仓库 `fix / revert / hotfix` 提交史与高频返修热点文件中补充挖矿：
 
 ```bash
 # 首日采矿（可选附加 --git-repos 扫描本地代码目录的返工提交史）
-python3 ~/.agents/skills/evo/scripts/mine_human_dialogues.py \
+python3 <evo 目录>/scripts/mine_human_dialogues.py \
   --out ~/.config/evo/mining_output \
   --git-repos ~/Developer
 
-# 周期增量采矿（仅扫描指定日期后的新增会话与修复提交）
-python3 ~/.agents/skills/evo/scripts/mine_human_dialogues.py \
-  --since 2026-12-01 \
+# 周期增量采矿（推荐 --since auto：自动读取 last_mine.json 水位，输出到独立 runs/inc_* 子目录，绝不覆盖旧全量原矿）
+python3 <evo 目录>/scripts/mine_human_dialogues.py \
+  --since auto \
   --out ~/.config/evo/mining_output
 ```
 
 脚本产出：
 - **`quick_start_pack.md`（默认首日读取）**：单文件浓缩包（`<= 30 KB`），含高频口令统计、Top 多轮拉锯切片与 Git 返工热点；
-- `pure_human_shards/human_shard_*.txt`：按 `<= 38 KB` 切好的全量纯真人原话分片（供 `--full` 全量深挖）；
-- `rework_loops.json`、`phrase_stats.json` 与可选 `git_rework_signals.json`。
+- `pure_human_shards/human_shard_*.txt`：按 `<= 38 KB` 切好的全量纯真人原话分片（供 `--full` 全量深挖；增量运行写入 `<out>/runs/inc_YYYYMMDD-HHMMSS/` 保留根目录历史分片；全量重跑已有分片须显式加 `--overwrite`）；
+- `rework_loops.json`、`phrase_stats.json`、`last_mine.json`（含上次水位与回退指针 `previous_run_ts`）与可选 `git_rework_signals.json`。
 
 *多机器合并提示*：若用户在多台电脑上开发，可在各机分别运行采矿脚本后，将脱敏后的 `quick_start_pack.md` 或 JSON 汇总蒸馏。
 
@@ -82,24 +82,16 @@ node ~/.agents/skills/evo/scripts/build_index.mjs
 
 ## 三、人类可读词典标准 Markdown 模板（供 `build_index.mjs` 解析）
 
-每份 `*-glossary.md` 包含顶部的反查速查表与下方的编号详解小节（通过英文或中文标准术语自动一对一配对）：
+推荐使用**单块词条格式**（每个词条只写在一处，无需另维护顶部速查表，零配对报错；同时也完全向后兼容带“一、按直觉痛点反查术语”速查表的旧双段式词典）：
 
 ```markdown
 # <领域名称>核心术语手册
 
-### 一、按直觉痛点反查术语（速查总表）
-
-| 当你直觉感到这个问题时 | 直接对 AI 使用的术语（中英双锚定） |
-|---|---|
-| 表格里空着没填，系统自动当 `0` 算钱导致倒扣 | **四态空值语义（`Four-State Null Semantics`）** |
-
----
-
-### 二、<分类名称>
+### 一、<分类名称>
 
 #### 1. 四态空值语义（`Four-State Null Semantics`）
-- **白话含义**：严格区分“未填待补、明确为 0、不适用 N/A、源端解析失败 UNKNOWN”，禁止用 `val || 0` 把缺失静默吞成零。
+- **白话触发**：表格里空着没填，系统自动当 `0` 算钱导致倒扣
 - **对 AI 沟通句式**：“所有金额与考核字段严格执行 **Four-State Null Semantics**，严禁 `|| 0` 静默补零；存在未填或 `UNKNOWN` 项时进入软标疑待补态。”
 ```
 
-保持该同构结构，即可做到**人读有完整案例与原理，机器编译自动抽出单行紧凑索引并精确定位 `#L行号`**。
+保持该同构结构，即可做到**人读有完整原理、一处维护不漂移，机器编译自动抽出单行紧凑索引并定位 `#L行号`**。

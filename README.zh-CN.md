@@ -64,7 +64,7 @@ Evo 不把所有历史经验都塞进词典。任何从历史对话中挖出的�
 | **① 确定性红线** | 能用正则、AST、SQL 或测试断言写出真假判据 | **代码测试 / Lint / 仓库契约脚本**（从文档散文彻底退役） | `0` |
 | **② 跨项目协作底线** | 不分领域、每次对话开口前就必须生效的行为边界（如探讨期只读、建议先行、不静默覆盖人工修改） | **用户级全局规则**（`~/.codex/AGENTS.md`、`~/.claude/CLAUDE.md`、`~/.gemini/GEMINI.md`） | 极小且恒定（建议 `< 12 KB`） |
 | **③ 项目专属差量** | 仅对当前仓库成立的目录身份、真实风险例外与验证命令 | **项目根 `AGENTS.md`**（严格继承全局默认，零重复抄写） | 极小（建议 `3～4 KB`） |
-| **④ 领域解空间锚点** | 直觉感到别扭、抛出多义宏观词（“顶层设计/梳理流程”）或跨入深水区，需锁定行业标准架构/UX/富媒体范式 | **Evo 详版词典（供人深读）+ 单行编译索引（供 `$evo` 按需 `rg`）** | **平时 `0`**（显式调用时仅注入命中的 `1～3` 行，`< 1.5 KB`） |
+| **④ 领域解空间锚点** | 直觉感到别扭、抛出多义宏观词（“顶层设计/梳理流程”）或跨入深水区，需锁定行业标准架构/UX/富媒体范式 | **Evo 详版词典（供人深读）+ 单行编译索引（优先 `evo_cli.mjs lookup` 模糊召回，`rg` 回退）** | **平时 `0`**（显式调用时仅注入命中的 Top `1～5` 行，`< 1.5 KB`） |
 
 详见 [references/rule-adaptation-guide.md](references/rule-adaptation-guide.md)。
 
@@ -78,22 +78,22 @@ Evo 不把所有历史经验都塞进词典。任何从历史对话中挖出的�
 | 小而可恢复、只有一种理解的改动 | 先说一句理解，直接改，再报告改动、验证和撤回办法 |
 | 改界面或操作流程、业务口径、权限、数据，或理解有分歧 | 出一张白话确认卡，等你回“执行” |
 
-确认卡只写五件事：我理解你要的是、做完你会看到（界面类附草图）、这次不做、这些是我猜的、需要你定。猜测不会混进要求。完整技术指令只在你说“出指令”、换窗口或派给其他模型时生成。
+确认卡只写重点：我理解你要的是、**按你以前定过的**（仅当命中偏好表、台账或词典关键禁区时用白话写 1～2 条，让你一眼看出经验生效）、做完你会看到（界面类附草图）、这次不做、这些是我猜的、需要你定。猜测不会混进要求。完整技术指令只在你说“出指令”、换窗口或派给其他模型时生成。
 
 删除或覆盖数据、破坏性 Git、推送、部署、生产写入、外发和付费，从不算小改动。说“先别执行”时不改文件。
 
 `$evo turbo <需求>` 预先同意直接做，可用于不涉及上述风险的界面改动。与预置或 `rules-audit` 连用时仍只读。
 
-你纠正之后，Evo 会提议把教训记下来，你回“记”才写入。跨项目的产品口味存入 `<knowledgeDir>/concepts/evo-preferences.md`，技术坑存入词典。
+你纠正之后，Evo 会提议把教训记下来，你回“记”才写入，按三级进化阶梯落位：**第 1 次先入个人纠错台账（`evo-ledger.md`）→ 同类第 2 次升格进偏好表（最多 15 条）、词典或规则 → 进规则后还再犯则改成代码测试或脚本检查**。日常可运行 `node scripts/evo_cli.mjs doctor` 一键检查配置、偏好表上限、待升格台账与本机日志源。
 
 ### 3. 六大高频生命周期与运维预置（Lifecycle & Ops Presets）
 
-除自由白话编译外，针对研发与运维中最频繁重复的 6 个节点，Evo 内置了按需单点加载的显式预置协议（详见 [references/lifecycle-presets.md](references/lifecycle-presets.md)）。**全部收拢在单一 `$evo` 入口下按需跳读，不拆成 6 个独立常驻技能污染系统 `<skills>` 列表，平时额外开销严格为 `0 B`**：
+除自由白话编译外，针对研发与运维中最频繁重复的 6 个节点，Evo 内置了按需单点加载的显式预置协议（详见 [references/lifecycle-presets.md](references/lifecycle-presets.md)）。**全部收拢在单一 `$evo` 入口下按需跳读，不拆成 6 个独立常驻技能污染系统 `<skills>` 列表（平时仅占极短技能简介，正文 `0` 加载）**：
 
 | 显式调用口令（支持中英别名） | 解决的高频痛点 | 只读诊断与编译产出（执行前必停确认门） |
 |---|---|---|
 | `$evo status` / `evo 状态` | 进入或重回项目“没看懂当前进度”“分支/Worktree/脏文件一团乱”“怕文档写了代码其实是空壳” | 五栏冷启动体检单：人话阶段定位 + 脏文件/分支/Worktree 定性 + 文档声称 vs 代码实态对账（`Claim-vs-Code`）+ 最高优缺口 + 下一步指令 |
-| `$evo kickoff` / `evo 初始化` | 新项目开局容易铺十份死文档漏锁业务底线，或接手裸代码仓缺精简规范 | 双模式：新立项装配最小骨架（二件套/四件套）+ 领域 Day-1 必锁防坑契约 + 首日活体标杆切片指令；存量裸仓逆向扫描生成 `<= 4 KiB` 差量 `AGENTS.md` + `DOMAIN_MAP.md` |
+| `$evo kickoff` / `evo 立项` | 新项目开局容易铺十份死文档漏锁业务底线，或接手裸代码仓缺精简规范 | 双模式：新立项装配最小骨架（二件套/四件套）+ 领域 Day-1 必锁防坑契约 + 首日活体标杆切片指令；存量裸仓逆向扫描生成 `<= 4 KiB` 差量 `AGENTS.md` + `DOMAIN_MAP.md` |
 | `$evo checkup` / `evo 体检` | 迭代多轮后多处各自算钱写表、模块耦合或背着 0 消费者的过渡兼容层 | 四维架构体检与纸面复杂度消融（`SSOT` 单写矩阵 / 循环依赖 / 死兼容垫片消融清单 / 门禁非空分母核验）+ 收敛重构指令 |
 | `$evo ops` / `evo 运维` | 核实生产服务是否正常运行，排查异常并定位根因 | 四块只读诊断单：服务状态与实测证据（标明未核验项） → 异常与已排除项 → 根因分析 → 分级建议（影响面与推荐第一步）。末尾等用户选定修复项。 |
 | `$evo handoff` / `evo 移交` | 窗口上下文满了切新窗口或派给协作者时丢背景、改歪红线或子代理假报完工 | 零悬空指代无状态六要素移交包（绝对路径与 `SHA` + 已证伪死路 + **硬契约红线 vs 软参考路径分离** + `Receipt-to-Diff` 实改对账回执模板） |
@@ -131,7 +131,7 @@ Evo 不把所有历史经验都塞进词典。任何从历史对话中挖出的�
 
 ### 1. 安装技能
 
-将本目录放入个人全局技能目录（跨项目可用）或任意仓库 `.agents/skills/evo`：
+将本目录放入个人全局技能目录（跨项目可用）或任意仓库 `.agents/skills/evo`（对于默认扫描 `~/.claude/skills/` 的 Claude Code，可建软链 `~/.claude/skills/evo` 指向同一检出目录）：
 
 ```bash
 # 直接克隆到个人全局技能目录（跨所有仓库可用）
@@ -143,7 +143,7 @@ git clone https://github.com/huanmeiliuguang/evo.git ~/.agents/skills/evo
 
 #### 路径 A：3 分钟极速挖矿建私库（推荐：有本地 AI 会话或代码仓历史）
 
-Evo 内置零第三方依赖的离线脱敏采矿器 [scripts/mine_human_dialogues.py](scripts/mine_human_dialogues.py) 与一键私库脚手架 [scripts/build_index.mjs](scripts/build_index.mjs)。采矿器自动扫描本机 **Claude Code、Codex、Gemini/Antigravity、Pi、Cursor、Cline、Roo Code** 会话日志（支持按逐条消息时间戳 `--since` 精筛并自动剔除单轮机器派单噪音），并支持 `--git-repos` 从本地 Git `fix/revert` 返工提交史补充挖矿：
+Evo 内置零第三方依赖的离线脱敏采矿器 [scripts/mine_human_dialogues.py](scripts/mine_human_dialogues.py)、本地模糊检索与体检工具 [scripts/evo_cli.mjs](scripts/evo_cli.mjs) 与一键私库脚手架 [scripts/build_index.mjs](scripts/build_index.mjs)。采矿器自动扫描本机 **Claude Code、Codex、Gemini/Antigravity（含 `~/.gemini/antigravity-cli/brain` 与 Orca 托管 `agy-sessions`）、Pi、Cursor、Cline、Roo Code** 会话日志（支持 `--since auto` 写入独立 `runs/inc_*` 子目录的非破坏性增量采矿，并自动剔除机器派单噪音），并支持 `--git-repos` 从本地 Git `fix/revert` 返工提交史补充挖矿：
 
 ```bash
 # 1. 1 秒创建你的个人可编辑词库骨架（默认落位 ~/.config/evo/knowledge，与引擎目录物理隔离）
@@ -178,8 +178,8 @@ $evo init
    人类可读的分卷 Markdown 词典是**唯一编辑源**；Agent 检索用的 `evo-canonical-index.md` 由 `node scripts/build_index.mjs` 自动抽取生成（支持 `--check` 接入 CI 或仓库契约检查，自动校验锚点行号有效、无重复 ID、`SKILL.md ≤ 4 KB`）。
 2. **同义合并优先于新增（`$evo learn` / `$evo 收录`）**
    实战中打赢一场新拉锯战后调用 `$evo learn` 时，若底层工程机制已在词典中存在、只是多了一种新的白话痛感表达，**只将新白话追加进原词条触发列**，不新建重复词条，词库越用命中率越高而体积不膨胀。
-3. **周期增量挖矿与规则去重（`--since` + `$evo rules-audit`）**
-   每月或重型里程碑收口后运行 `mine_human_dialogues.py --since YYYY-MM-DD`（亦支持精确 ISO-8601 时间戳），只扫新增消息中的连续返工片段；并可用 `$evo rules-audit` 定期检查全局规则与项目 `AGENTS.md` 是否出现新的重复堆积。
+3. **周期增量挖矿与规则去重（`--since auto` + `$evo rules-audit`）**
+   每月或重型里程碑收口后运行 `mine_human_dialogues.py --since auto --out ~/.config/evo/mining_output`（自动读取 `last_mine.json` 水位，把增量产物写入 `<out>/runs/inc_<时间戳>/` 绝不覆盖旧全量原矿，亦支持手写 `YYYY-MM-DD` 或 ISO-8601 时间戳），只扫新增消息中的连续返工片段；并可用 `$evo rules-audit` 定期检查全局规则与项目 `AGENTS.md` 是否出现新的重复堆积。
 
 ---
 
@@ -200,9 +200,13 @@ evo/
 │   ├── init-and-mining-guide.md          # Day-0 冷启动挖矿、纯真人提纯与词典蒸馏 SOP
 │   ├── rule-adaptation-guide.md          # 四路分流模型：全局规则 / 项目 AGENTS.md / 代码门禁适配与去重指南
 │   └── starter-canonical-index.md        # 开箱即用的 40 项通用跨领域中英双锚定种子索引与词典模板
-└── scripts/
-    ├── mine_human_dialogues.py           # 零依赖离线采矿器（7 类 AI 工具 + 逐条消息时间过滤 + Git 返工兜底）
-    └── build_index.mjs                   # 零依赖单源索引编译器、--init 私库脚手架与体积/锚点校验器
+├── scripts/
+│   ├── evo_cli.mjs                       # 零依赖本地模糊检索（lookup）、环境体检（doctor）与三级纠错台账（ledger）CLI
+│   ├── mine_human_dialogues.py           # 零依赖离线采矿器（7 类 AI 工具 + Orca agy-sessions + --since auto 水位 + Git 返工）
+│   └── build_index.mjs                   # 零依赖单源索引编译器、--init 私库脚手架与体积/偏好表/锚点校验器
+└── tests/
+    ├── test_evo_cli.mjs                  # 模糊召回、三级台账、偏好表 15 条上限与 doctor 自动化测试
+    └── test_miner.py                     # Orca 日志解析、--since auto 水位与脱敏负例自动化测试
 ```
 
 - **引擎与个人数据物理隔离**：`evo/` 目录内不包含任何私人仓库名、主机名、业务数据或硬编码绝对路径，天然处于可直接开源分发状态；用户的个人词典存放在独立知识库或 `~/.config/evo/` 中，通过动态寻址衔接。

@@ -63,7 +63,7 @@ Evo refuses to dump every lesson into a glossary. Every pattern mined from past 
 | **1. Deterministic Red Lines** | Can be expressed as a true/false check via regex, AST, SQL, or test assertion | **Code Tests / Lint / Repo Contract Scripts** (retired from prose docs) | `0` |
 | **2. Cross-Project Habits** | Domain-agnostic behavioral boundaries needed before every conversation (e.g., read-only exploration, recommendation-first, never overwrite manual edits) | **User Global Rules** (`~/.codex/AGENTS.md`, `~/.claude/CLAUDE.md`, `~/.gemini/GEMINI.md`) | Tiny & constant (target `< 12 KB`) |
 | **3. Project-Specific Deltas** | Repo-only directory ownership, real risk exceptions, and verification commands | **Project Root `AGENTS.md`** (inherits global defaults with zero duplication) | Minimal (target `3–4 KB`) |
-| **4. Domain Solution Anchors** | Vague intuition, overloaded macro verbs (*"top-level design"*, *"sort out the workflow"*), or deep-water domain work needing proven architecture/UX/media paradigms | **Evo Human Glossary + Compiled 1-Line Index (queried via `rg` on demand)** | **`0` at rest** (only `1–3` matched lines injected on `$evo`, `< 1.5 KB`) |
+| **4. Domain Solution Anchors** | Vague intuition, overloaded macro verbs (*"top-level design"*, *"sort out the workflow"*), or deep-water domain work needing proven architecture/UX/media paradigms | **Evo Human Glossary + Compiled 1-Line Index (fuzzy lookup via `evo_cli.mjs`, `rg` fallback)** | **`0` at rest** (only top `1–5` matched lines injected on `$evo`, `< 1.5 KB`) |
 
 See [references/rule-adaptation-guide.md](references/rule-adaptation-guide.md) for the full rubric.
 
@@ -77,22 +77,22 @@ See [references/rule-adaptation-guide.md](references/rule-adaptation-guide.md) f
 | Small, recoverable change with one reasonable reading | States its understanding in one line, makes the change, then reports what changed, how it was checked, and how to undo it |
 | UI layout or workflow, business rules, permissions, data, or anything ambiguous | Shows a plain-language confirmation card and waits |
 
-The card covers five things: what I think you want, what you will see (with a sketch for UI work), what is out of scope, what I am guessing, and what you need to decide. Guesses never become requirements. The full technical directive is generated only when you ask for it, switch windows, or delegate to another model.
+The card covers: what I think you want, **what applies from your past preferences/lessons** (in plain language, shown only when matched so you can see Evo actually recalled them), what you will see (with a sketch for UI work), what is out of scope, what I am guessing, and what you need to decide. Guesses never become requirements. The full technical directive is generated only when you ask for it, switch windows, or delegate to another model.
 
 Deleting or overwriting data, destructive Git, push, deploy, production writes, external messages, and paid actions never count as small changes. "Don't execute yet" means no files change.
 
 `$evo turbo <request>` is advance consent to proceed, including UI changes that carry none of those risks. Combined with a preset or `rules-audit`, it stays read-only.
 
-After you correct it, Evo offers to record the lesson and writes only if you agree. Cross-project product taste goes to `<knowledgeDir>/concepts/evo-preferences.md`; technical pitfalls go to the lexicon.
+After you correct it, Evo offers to record the lesson and writes only if you agree, following a 3-tier progression: **1st correction -> personal ledger (`evo-ledger.md`) -> 2nd recurrence -> promote to preferences (`<= 15` rows), glossary, or rules -> recurs after rules -> convert into a code test/check**. Use `node scripts/evo_cli.mjs doctor` to inspect config, preferences budget, pending promotions, and detected AI log roots.
 
 ### 3. Six High-Frequency Lifecycle & Ops Presets
 
-Beyond freeform compilation, Evo bundles six on-demand preset protocols for recurring engineering and ops milestones (see [references/lifecycle-presets.md](references/lifecycle-presets.md)). **All six live under the single `$evo` entry point and load only on demand—never polluting `<skills>` with six always-loaded skills (`0 B` ambient cost):**
+Beyond freeform compilation, Evo bundles six on-demand preset protocols for recurring engineering and ops milestones (see [references/lifecycle-presets.md](references/lifecycle-presets.md)). **All six live under the single `$evo` entry point and load only on demand—never polluting `<skills>` with six separate skills (zero body loaded at rest):**
 
 | Explicit Command (EN / ZH Aliases) | Recurring Pain Solved | Read-Only Output (Stops at Confirmation Gate) |
 |---|---|---|
 | `$evo status` / `evo 状态` | Cold-starting or returning to a repo: unclear progress, tangled branches/worktrees/dirty files, or docs claiming features that don't exist in code | 5-part status sheet: plain-language stage + branch/worktree/dirty classification + `Claim-vs-Code` reconciliation + top gap + next self-contained directive |
-| `$evo kickoff` / `evo 初始化` | Over-documenting day 0 while missing core invariants, or inheriting a bare repo with no lean contract | Dual mode: minimal greenfield scaffold + Day-1 domain anti-pitfall contracts + Reference Slice directive; or reverse-scan a bare repo into `<= 4 KiB` `AGENTS.md` + `DOMAIN_MAP.md` |
+| `$evo kickoff` / `evo 立项` | Over-documenting day 0 while missing core invariants, or inheriting a bare repo with no lean contract | Dual mode: minimal greenfield scaffold + Day-1 domain anti-pitfall contracts + Reference Slice directive; or reverse-scan a bare repo into `<= 4 KiB` `AGENTS.md` + `DOMAIN_MAP.md` |
 | `$evo checkup` / `evo 体检` | After several iterations: duplicated calculation paths, tangled modules, or zero-consumer legacy shims | 4-axis health & complexity ablation audit (`SSOT` single-writer matrix / import cycles / dead-shim ablation / non-empty gate denominators) + cleanup directive |
 | `$evo ops` / `evo 运维` | Verifying whether live production services are healthy, diagnosing anomalies, and isolating root causes | 4-part read-only diagnostic: service state & observed evidence (flagging unverified items) → anomalies & ruled-out paths → root-cause analysis → tiered options (impact & recommended first step) |
 | `$evo handoff` / `evo 移交` | Moving to a fresh context window or delegating to another agent without losing constraints or getting fake "done" reports | Stateless 6-element handoff packet (absolute paths & `SHA` + ruled-out dead ends + **Hard Contract vs. Soft Playbook split** + `Receipt-to-Diff` reconciliation template) |
@@ -130,7 +130,7 @@ You decide: also enter days worked? I suggest leaving it out for now.
 
 ### 1. Install the Skill
 
-Clone into your global personal skills directory (available across all repos) or into any repository's `.agents/skills/evo`:
+Clone into your global personal skills directory (available across all repos) or into any repository's `.agents/skills/evo` (for tools such as Claude Code that scan `~/.claude/skills/`, symlink `~/.claude/skills/evo` to the same checkout):
 
 ```bash
 mkdir -p ~/.agents/skills
@@ -141,7 +141,7 @@ git clone https://github.com/huanmeiliuguang/evo.git ~/.agents/skills/evo
 
 #### Path A: 3-Minute Quick-Start Mining (Recommended if you have local AI logs or Git history)
 
-Evo ships a zero-dependency offline scrubbing miner ([scripts/mine_human_dialogues.py](scripts/mine_human_dialogues.py)) and a one-command personal lexicon scaffolder ([scripts/build_index.mjs](scripts/build_index.mjs)). The miner scans **Claude Code, Codex, Gemini/Antigravity, Pi, Cursor, Cline, and Roo Code** session logs (supporting per-message ISO-8601 `--since` filtering and automatic exclusion of single-turn machine-dispatched workers), and optionally mines local Git `fix/revert` rework commits via `--git-repos`:
+Evo ships a zero-dependency offline scrubbing miner ([scripts/mine_human_dialogues.py](scripts/mine_human_dialogues.py)), a local fuzzy lookup/doctor/ledger CLI ([scripts/evo_cli.mjs](scripts/evo_cli.mjs)), and a one-command personal lexicon scaffolder ([scripts/build_index.mjs](scripts/build_index.mjs)). The miner scans **Claude Code, Codex, Gemini/Antigravity (including `~/.gemini/antigravity-cli/brain` and Orca-hosted `agy-sessions`), Pi, Cursor, Cline, and Roo Code** session logs (supporting non-destructive `--since auto` incremental runs under `runs/inc_*` and automatic exclusion of machine-dispatched workers), and optionally mines local Git `fix/revert` rework commits via `--git-repos`:
 
 ```bash
 # 1. Scaffold your editable personal lexicon in 1 second (defaults to ~/.config/evo/knowledge, physically isolated from the engine)
@@ -176,8 +176,8 @@ A living lexicon decays quickly if it only grows or gets edited in two places. E
    Human-readable Markdown glossaries are the **sole source of truth**. The agent-facing `evo-canonical-index.md` is compiled deterministically by `node scripts/build_index.mjs` (supports `--check` for CI/repo contracts: validates `#L` anchors, duplicate IDs, and `SKILL.md <= 4 KB`).
 2. **Merge Synonyms Before Adding Entries (`$evo learn`)**
    When capturing a new lesson via `$evo learn`, if the underlying mechanism already exists under different wording, **append the new colloquial trigger to the existing entry** instead of creating a duplicate—raising recall without bloating index size.
-3. **Incremental Mining & Rule Deduplication (`--since` + `$evo rules-audit`)**
-   After major milestones or monthly cycles, run `mine_human_dialogues.py --since YYYY-MM-DD` (or an exact ISO-8601 timestamp) to scan only new messages for fresh rework loops, and run `$evo rules-audit` periodically to strip drift between global rules and project `AGENTS.md`.
+3. **Incremental Mining & Rule Deduplication (`--since auto` + `$evo rules-audit`)**
+   After major milestones or monthly cycles, run `mine_human_dialogues.py --since auto --out ~/.config/evo/mining_output` (reads `last_mine.json` automatically and writes each incremental batch into `<out>/runs/inc_<timestamp>/` without overwriting prior full shards; explicit `YYYY-MM-DD` / ISO-8601 timestamps also work) to scan only new messages for fresh rework loops, and run `$evo rules-audit` periodically to strip drift between global rules and project `AGENTS.md`.
 
 ---
 
@@ -197,9 +197,13 @@ evo/
 │   ├── init-and-mining-guide.md          # Day-0 mining, pure-human extraction & lexicon distillation SOP
 │   ├── rule-adaptation-guide.md          # 4-Way Triage Funnel: global rules / project AGENTS.md / code gates
 │   └── starter-canonical-index.md        # 40-entry ready-to-use cross-domain starter index & template
-└── scripts/
-    ├── mine_human_dialogues.py           # Zero-dependency offline miner (7 AI tools + per-message --since + Git rework fallback)
-    └── build_index.mjs                   # Zero-dependency single-source index compiler, --init scaffolder & budget/anchor validator
+├── scripts/
+│   ├── evo_cli.mjs                       # Zero-dependency fuzzy lookup, doctor health check & 3-tier correction ledger CLI
+│   ├── mine_human_dialogues.py           # Zero-dependency offline miner (7 AI tools + Orca agy-sessions + --since auto + Git rework)
+│   └── build_index.mjs                   # Zero-dependency single-source index compiler, --init scaffolder & budget/prefs validator
+└── tests/
+    ├── test_evo_cli.mjs                  # Automated tests for fuzzy recall, ledger progression, prefs budget & doctor
+    └── test_miner.py                     # Automated tests for Orca transcripts, --since auto watermark & secret redaction
 ```
 
 - **Strict Engine / Personal-Data Separation**: `evo/` contains zero private repo names, hostnames, business data, or hardcoded paths. Your personal lexicon lives independently in `~/.config/evo/` or your own knowledge repo, connected via dynamic lookup.

@@ -1,6 +1,6 @@
 interface:
   display_name: "Evo (进化论 · ToE)"
-  short_description: "动工前防误解：提问直接答，小改动告知后直接做，其他先出白话确认卡（界面附草图）。另有六大预置、挖矿、收录与规则审计。"
+  short_description: "动工前防误解：先检索词典与偏好，提问直接答，小改动告知后直接做，其他先出白话确认卡。另有六大预置、挖矿、三级台账收录与规则审计。"
   default_prompt: "Use $evo to check my plain-language request against the repo and my preferences, then answer, make a small change with notice, or show a plain-language card and wait."
 
 policy:

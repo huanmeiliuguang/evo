@@ -45,6 +45,14 @@ MACHINE_NOISE_PREFIXES = (
     "You are a read-only",
     "你是只读",
     "你负责「",
+    "[automation]",
+    "[cron]",
+    "[scheduled]",
+    "<automation",
+    "<orca-",
+    "Message ID:",
+    "Dispatch ID:",
+    "Task ID:",
 )
 
 LEADING_METADATA_BLOCK = re.compile(
@@ -198,28 +206,54 @@ DISPATCHED_WORKER_PREFIXES = (
     "请针对上一轮",
     "这是第二轮",
     "这是最终复核",
+    "你是本项目的",
+    "你是负责",
+    "先完整读 ",
+    "From:",
+    "Task ID:",
+    "Dispatch ID:",
+    "## 任务书",
+    "## 硬契约",
 )
 
 REJECTION_CUES = re.compile(
-    r"(不对|不是这个意思|太复杂|重来|改坏了|没看懂|还是有问题|不要这样|过度工程|卡片太大|AI味|漂移|没对齐|先找根因|为什么没|不能卡死|不合理|有病吧|脱了裤子|不是仅剩|都找不到"
+    r"(不对|不是这个意思|太复杂|重来|改坏了|没看懂|还是有问题|不要这样|过度工程|过度设计|AI味|漂移|没对齐|先找根因|为什么没|不能卡死|不合理|跑偏了|漏掉了|不是仅剩|都找不到"
     r"|not what i|too complex|over-?engineer|broke|still broken|wrong|revert|don't do|confused|root cause)",
     re.IGNORECASE,
 )
 
 SECRET_PATTERNS = [
+    (
+        re.compile(
+            r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)"
+        ),
+        "<redacted-private-key>",
+    ),
+    (re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"), "<redacted-aws-key>"),
+    (re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"), "<redacted-slack-token>"),
     (re.compile(r"\bsk-[A-Za-z0-9_-]{14,}\b"), "<redacted-key>"),
     (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{16,}\b"), "<redacted-gh-token>"),
     (re.compile(r"\bAIza[0-9A-Za-z_-]{20,}\b"), "<redacted-gcp-key>"),
     (re.compile(r"\beyJ[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{10,}\b"), "<redacted-jwt>"),
-    (re.compile(r"(?i)(password|passwd|secret|api[_-]?key|token)\s*[:=]\s*['\"]?[^\s'\",;]{8,}"), r"\1=<redacted>"),
+    (re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{16,}"), "Bearer <redacted-token>"),
+    (re.compile(r"(?i)(password|passwd|secret|api[_-]?key|token)\s*[:=]\s*['\"]?[^\s'\",;]{6,}"), r"\1=<redacted>"),
+    (
+        re.compile(r"(密码|口令|密钥|秘钥|私钥|令牌|授权码)\s*(?:是|为|[:：=])\s*['\"「『]?[^\s'\"」』,，。；;]{4,}"),
+        r"\1=<redacted>",
+    ),
     (re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"), "<redacted-email>"),
     (re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)"), "<redacted-phone>"),
 ]
 
 
-def build_scrubber():
-    home_user = pathlib.Path.home().name
-    user_re = re.compile(re.escape(home_user), re.IGNORECASE) if len(home_user) >= 3 else None
+def build_scrubber(home_user: str | None = None):
+    user_name = pathlib.Path.home().name if home_user is None else home_user
+    # Match username only at non-identifier boundaries so short names like "dev" do not corrupt "device".
+    user_re = (
+        re.compile(rf"(?<![A-Za-z0-9_]){re.escape(user_name)}(?![A-Za-z0-9_])", re.IGNORECASE)
+        if len(user_name) >= 3
+        else None
+    )
 
     def scrub(text: str) -> str:
         out = text.replace("\r\n", "\n")
@@ -273,9 +307,17 @@ def is_dispatched_worker_session(turns: list[str]) -> bool:
     if len(turns) != 1:
         return False
     t0 = turns[0].strip()
-    if len(t0) > 900:
+    if t0.startswith(DISPATCHED_WORKER_PREFIXES):
         return True
-    return t0.startswith(DISPATCHED_WORKER_PREFIXES)
+    # Only classify long single-turn prompts as dispatched specs when structured like a machine task brief.
+    if len(t0) > 900:
+        has_markdown_sections = len(re.findall(r"(?m)^#{1,3}\s+", t0)) >= 2
+        has_spec_markers = bool(
+            re.search(r"(验收标准|硬契约|输出格式|只读|绝对路径|Do NOT|Acceptance Criteria|Hard Contract)", t0)
+        )
+        if has_markdown_sections or (t0.count("\n") >= 12 and has_spec_markers):
+            return True
+    return False
 
 
 def _flatten_content(content: object) -> str | None:
@@ -438,10 +480,16 @@ def iter_default_roots() -> list[tuple[str, pathlib.Path]]:
         ("claude", home / ".claude/projects"),
         ("codex", home / ".codex/sessions"),
         ("agy", home / ".gemini/antigravity/brain"),
+        ("agy-cli", home / ".gemini/antigravity-cli/brain"),
+        ("orca-agy", home / "Library/Application Support/orca/agy-sessions"),
+        ("orca-agy", home / ".config/orca/agy-sessions"),
+        ("orca-agy", home / ".local/share/orca/agy-sessions"),
         ("pi", home / ".pi/agent/sessions"),
         ("cursor", home / ".cursor/projects"),
     ]
     appdata = pathlib.Path(os.environ["APPDATA"]) if os.environ.get("APPDATA") else None
+    if appdata:
+        candidates.append(("orca-agy", appdata / "orca/agy-sessions"))
     gs_bases = [
         home / "Library/Application Support/Code/User/globalStorage",
         home / "Library/Application Support/Cursor/User/globalStorage",
@@ -463,7 +511,39 @@ def iter_session_files(
 ):
     seen_files: set[pathlib.Path] = set()
     for agent, root in roots:
-        patterns = ("transcript.jsonl",) if agent == "agy" else ("*.jsonl", "api_conversation_history.json", "ui_messages.json")
+        if agent in ("agy", "agy-cli", "orca-agy"):
+            # Prefer transcript.jsonl; fall back to transcript_full.jsonl only if transcript.jsonl is absent in that dir.
+            dirs_with_primary: set[pathlib.Path] = set()
+            for fp in root.rglob("transcript.jsonl"):
+                if fp in seen_files or "subagents" in fp.parts:
+                    continue
+                if exclude_ids and any(ex in fp.parts or ex in fp.name for ex in exclude_ids):
+                    continue
+                seen_files.add(fp)
+                dirs_with_primary.add(fp.parent)
+                try:
+                    st = fp.stat()
+                except OSError:
+                    continue
+                if since_ts and st.st_mtime < since_ts:
+                    continue
+                yield agent, fp, st.st_mtime
+            for fp in root.rglob("transcript_full.jsonl"):
+                if fp in seen_files or fp.parent in dirs_with_primary or "subagents" in fp.parts:
+                    continue
+                if exclude_ids and any(ex in fp.parts or ex in fp.name for ex in exclude_ids):
+                    continue
+                seen_files.add(fp)
+                try:
+                    st = fp.stat()
+                except OSError:
+                    continue
+                if since_ts and st.st_mtime < since_ts:
+                    continue
+                yield agent, fp, st.st_mtime
+            continue
+
+        patterns = ("*.jsonl", "api_conversation_history.json", "ui_messages.json")
         for pat in patterns:
             for fp in root.rglob(pat):
                 if fp in seen_files or "transcript_full.jsonl" in fp.name or "subagents" in fp.parts:
@@ -592,15 +672,82 @@ def parse_since_arg(raw: str) -> float:
     return dt.datetime.strptime(s, "%Y-%m-%d %H:%M").timestamp()
 
 
+def resolve_since_arg(raw: str | None, out_dir: pathlib.Path) -> tuple[float | None, str | None, str | None]:
+    """Return (since_ts, git_since_str, display_label)."""
+    if not raw:
+        return None, None, None
+    s = raw.strip()
+    if s.lower() == "auto":
+        wm_path = out_dir / "last_mine.json"
+        if not wm_path.exists():
+            return None, None, "auto (initial full scan)"
+        try:
+            wm = json.loads(wm_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None, None, "auto (unreadable watermark; full scan)"
+        ts_val = wm.get("last_run_ts")
+        iso_val = wm.get("last_run_utc")
+        if isinstance(ts_val, (int, float)) and not isinstance(ts_val, bool):
+            label = str(iso_val) if isinstance(iso_val, str) and iso_val else dt.datetime.fromtimestamp(
+                float(ts_val), tz=dt.timezone.utc
+            ).isoformat()
+            return float(ts_val), label, f"auto ({label})"
+        if isinstance(iso_val, str) and iso_val.strip():
+            ts = parse_since_arg(iso_val)
+            return ts, iso_val.strip(), f"auto ({iso_val.strip()})"
+        return None, None, "auto (empty watermark; full scan)"
+    ts = parse_since_arg(s)
+    return ts, s, s
+
+
+def write_watermark(
+    out_dir: pathlib.Path,
+    *,
+    run_dir: pathlib.Path,
+    since_label: str | None,
+    session_count: int,
+    prompt_count: int,
+) -> None:
+    wm_path = out_dir / "last_mine.json"
+    prev_ts = None
+    prev_utc = None
+    if wm_path.exists():
+        try:
+            prev = json.loads(wm_path.read_text(encoding="utf-8"))
+            prev_ts = prev.get("last_run_ts")
+            prev_utc = prev.get("last_run_utc")
+        except (OSError, json.JSONDecodeError):
+            pass
+    now_utc = dt.datetime.now(dt.timezone.utc)
+    payload = {
+        "last_run_utc": now_utc.isoformat(),
+        "last_run_ts": now_utc.timestamp(),
+        "last_run_dir": str(run_dir),
+        "since_used": since_label,
+        "previous_run_utc": prev_utc,
+        "previous_run_ts": prev_ts,
+        "scanned_session_files": session_count,
+        "unique_pure_human_prompts": prompt_count,
+    }
+    tmp_path = out_dir / f"last_mine.{os.getpid()}.tmp"
+    tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp_path, wm_path)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Mine pure human prompts & rework loops from local AI sessions.")
     parser.add_argument("--out", required=True, help="Output directory for sanitized shards and stats.")
     parser.add_argument(
         "--since",
         default=None,
-        help="Only include messages on/after YYYY-MM-DD or ISO-8601 timestamp (filters both file mtime and per-message timestamp).",
+        help="Only include messages on/after YYYY-MM-DD, ISO-8601 timestamp, or 'auto' (reads <out>/last_mine.json watermark).",
     )
     parser.add_argument("--root", action="append", default=[], help="Optional extra session root directory to scan.")
+    parser.add_argument(
+        "--no-default-roots",
+        action="store_true",
+        help="Scan only directories passed via --root instead of auto-detecting default AI tool roots.",
+    )
     parser.add_argument(
         "--exclude-session",
         action="append",
@@ -618,20 +765,51 @@ def main() -> None:
         default=[],
         help="Optional code directory/repo (repeatable) to mine Git fix/revert rework history when chat logs are sparse.",
     )
+    parser.add_argument("--no-watermark", action="store_true", help="Do not update <out>/last_mine.json after mining.")
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Allow overwriting existing root-level shards when running a full (non---since) mine.",
+    )
     parser.add_argument("--max-shard-bytes", type=int, default=38000)
     parser.add_argument("--max-shard-lines", type=int, default=740)
     args = parser.parse_args()
 
-    since_ts = parse_since_arg(args.since) if args.since else None
+    out_dir = pathlib.Path(args.out).expanduser().resolve()
+    since_ts, git_since_str, since_label = resolve_since_arg(args.since, out_dir)
+    is_incremental = bool(args.since) and since_ts is not None
+    root_shards_dir = out_dir / "pure_human_shards"
+    has_existing_root_shards = root_shards_dir.exists() and any(root_shards_dir.glob("human_shard_*.txt"))
+
+    if is_incremental:
+        run_stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
+        run_dir = out_dir / "runs" / f"inc_{run_stamp}"
+    elif has_existing_root_shards and not args.overwrite:
+        raise SystemExit(
+            f"Refusing to overwrite existing full-mine shards under {root_shards_dir}. "
+            "Use --since auto for a non-destructive incremental run, or pass --overwrite to replace the root shards."
+        )
+    else:
+        run_dir = out_dir
+
     exclude_ids = {x.strip() for x in args.exclude_session if x.strip()}
     if os.environ.get("ANTIGRAVITY_CONVERSATION_ID"):
         exclude_ids.add(os.environ["ANTIGRAVITY_CONVERSATION_ID"].strip())
 
-    roots = iter_default_roots()
+    roots = [] if args.no_default_roots else iter_default_roots()
     for extra in args.root:
         p = pathlib.Path(extra).expanduser().resolve()
         if p.exists():
-            roots.append(("custom", p))
+            posix = p.as_posix()
+            if "agy-sessions" in posix:
+                label = "orca-agy"
+            elif "antigravity-cli" in posix:
+                label = "agy-cli"
+            elif "antigravity" in posix:
+                label = "agy"
+            else:
+                label = "custom"
+            roots.append((label, p))
 
     scrub = build_scrubber()
 
@@ -696,8 +874,7 @@ def main() -> None:
     prompts.sort(key=lambda x: x["date"])
     rework_loops.sort(key=lambda x: (x["rejection_count"], x["turn_count"]), reverse=True)
 
-    out_dir = pathlib.Path(args.out).expanduser().resolve()
-    shard_dir = out_dir / "pure_human_shards"
+    shard_dir = run_dir / "pure_human_shards"
     shard_dir.mkdir(parents=True, exist_ok=True)
     for old in shard_dir.glob("human_shard_*.txt"):
         old.unlink()
@@ -735,9 +912,9 @@ def main() -> None:
             en_counter[f"{words[idx_w]} {words[idx_w + 1]}"] += 1
 
     git_repos = discover_git_repos(args.git_repos) if args.git_repos else []
-    git_signals = mine_git_rework(git_repos, args.since, scrub) if git_repos else []
+    git_signals = mine_git_rework(git_repos, git_since_str, scrub) if git_repos else []
     if git_signals:
-        (out_dir / "git_rework_signals.json").write_text(
+        (run_dir / "git_rework_signals.json").write_text(
             json.dumps(git_signals, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
 
@@ -778,7 +955,7 @@ def main() -> None:
             qs_lines.append(g_entry)
             cur_qs_bytes += len(g_entry.encode("utf-8"))
 
-    (out_dir / "quick_start_pack.md").write_text("\n".join(qs_lines) + "\n", encoding="utf-8")
+    (run_dir / "quick_start_pack.md").write_text("\n".join(qs_lines) + "\n", encoding="utf-8")
 
     stats = {
         "scanned_session_files": session_count,
@@ -788,15 +965,27 @@ def main() -> None:
         "unique_pure_human_prompts": len(prompts),
         "rework_loop_sessions": len(rework_loops),
         "git_repos_mined": len(git_signals),
-        "quick_start_pack": str(out_dir / "quick_start_pack.md"),
+        "output_dir": str(run_dir),
+        "incremental": is_incremental,
+        "quick_start_pack": str(run_dir / "quick_start_pack.md"),
         "shard_count": len(shards),
         "since": args.since,
+        "since_resolved": since_label,
         "top_4char_cues": ngram_counter.most_common(60),
     }
-    (out_dir / "phrase_stats.json").write_text(json.dumps(stats, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    (out_dir / "rework_loops.json").write_text(
+    (run_dir / "phrase_stats.json").write_text(json.dumps(stats, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    (run_dir / "rework_loops.json").write_text(
         json.dumps(rework_loops[:200], ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if not args.no_watermark and (not is_incremental or len(prompts) > 0):
+        write_watermark(
+            out_dir,
+            run_dir=run_dir,
+            since_label=since_label,
+            session_count=session_count,
+            prompt_count=len(prompts),
+        )
     print(json.dumps({k: v for k, v in stats.items() if k != "top_4char_cues"}, ensure_ascii=False, indent=2))
 
 

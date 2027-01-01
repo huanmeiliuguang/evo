@@ -50,8 +50,14 @@ function atomicWriteUtf8(targetPath, content) {
   }
 }
 
+function getEvoConfigPath() {
+  return process.env.EVO_CONFIG
+    ? resolve(process.env.EVO_CONFIG)
+    : join(homedir(), ".config", "evo", "config.json");
+}
+
 function loadEvoConfig() {
-  const cfgPath = join(homedir(), ".config", "evo", "config.json");
+  const cfgPath = getEvoConfigPath();
   if (!existsSync(cfgPath)) return {};
   try {
     return JSON.parse(readUtf8(cfgPath)) || {};
@@ -286,27 +292,18 @@ function bootstrapPersonalLexicon(cliDir) {
       const m = ln.match(/^- `\[([A-Z0-9-]+)\]` \| (.+?) \| \*\*(.+?)\*\* \| (.+)$/);
       if (m) parsed.push({ code: m[1], symptom: m[2].trim(), term: m[3].trim(), contract: m[4].trim() });
     }
-    const tableRows = parsed.map((p) => `| ${p.symptom} | **${p.term}** |`).join("\n");
     const detailBlocks = parsed
       .map(
         (p, i) =>
-          `#### ${i + 1}. ${p.term}\n- **白话含义**：围绕「${p.symptom}」锁死工程与协作边界。\n- **对 AI 沟通句式**：“${p.contract}”`
+          `#### ${i + 1}. ${p.term}\n- **白话触发**：${p.symptom}\n- **对 AI 沟通句式**：“${p.contract}”`
       )
       .join("\n\n");
     const md = [
       "# 个人工程与人机协作核心术语手册（初始母本）",
       "",
-      "> 由 `Evo build_index.mjs --init` 自动初始化。日常可通过 `$evo init` 挖矿扩充或 `$evo learn` 持续演进，修改后运行 `node ~/.agents/skills/evo/scripts/build_index.mjs` 单源重编索引。",
+      "> 由 `Evo build_index.mjs --init` 自动初始化（简洁单块格式，一处编辑即可编译）。日常可通过 `$evo init` 挖矿扩充或 `$evo learn` 持续演进，修改后运行 `node <evo 目录>/scripts/build_index.mjs` 单源重编索引。",
       "",
-      "### 一、按直觉痛点反查术语（速查总表）",
-      "",
-      "| 当你直觉感到这个问题时 | 直接对 AI 使用的术语（中英双锚定） |",
-      "|---|---|",
-      tableRows,
-      "",
-      "---",
-      "",
-      "### 二、核心术语详解",
+      "### 一、核心术语详解",
       "",
       detailBlocks,
       "",
@@ -315,8 +312,8 @@ function bootstrapPersonalLexicon(cliDir) {
     atomicWriteUtf8(createdGlossary, md);
   }
 
-  const cfgDir = join(homedir(), ".config", "evo");
-  const cfgPath = join(cfgDir, "config.json");
+  const cfgPath = getEvoConfigPath();
+  const cfgDir = dirname(cfgPath);
   let wroteConfig = false;
   if (!existsSync(cfgPath) || forceConfig) {
     mkdirSync(cfgDir, { recursive: true });
@@ -337,7 +334,10 @@ const explicitSource =
   cliSourceDir ||
   process.env.EVO_KNOWLEDGE_DIR ||
   cfgKnowledgeRoot;
-const defaultKnowledgeDir = resolve(realSkillDir, "../../../knowledge");
+const repoKnowledgeCandidate = resolve(realSkillDir, "../../../knowledge");
+const defaultKnowledgeDir = isKnowledgeRootDir(repoKnowledgeCandidate)
+  ? repoKnowledgeCandidate
+  : join(homedir(), ".config", "evo", "knowledge");
 const sourceDir = resolve(explicitSource || defaultKnowledgeDir);
 const outPath = resolve(
   (initResult && initResult.targetIndexPath) ||
@@ -399,6 +399,35 @@ assertIndexOwnershipCompatible(outPath, sourceDir, {
   explicitCliOut: Boolean(argValue("--out")),
 });
 
+function validatePreferencesTable(prefPath) {
+  if (!existsSync(prefPath)) return;
+  const lines = readUtf8(prefPath).replace(/\r\n?/g, "\n").split("\n");
+  const headerIdx = lines.findIndex((ln) => /^\|\s*场景\s*\|\s*要\s*\|\s*不要\s*\|$/.test(ln.trim()));
+  if (headerIdx === -1) {
+    failures.push(`${basename(prefPath)}: missing table header '| 场景 | 要 | 不要 |'`);
+    return;
+  }
+  let rowCount = 0;
+  for (let i = headerIdx + 2; i < lines.length; i++) {
+    const ln = lines[i].trim();
+    if (!ln.startsWith("|")) {
+      if (rowCount > 0) break;
+      continue;
+    }
+    const cells = ln.split("|").slice(1, -1).map((c) => c.trim());
+    if (cells.length !== 3 || cells.some((c) => !c)) {
+      failures.push(`${basename(prefPath)}#L${i + 1}: expected 3 non-empty columns`);
+      continue;
+    }
+    rowCount++;
+  }
+  if (rowCount > 15) {
+    failures.push(`${basename(prefPath)}: preferences limit exceeded (${rowCount} > 15); merge or retire entries first`);
+  }
+}
+
+validatePreferencesTable(join(conceptDir, "evo-preferences.md"));
+
 const cleanInline = (s) =>
   s
     .replace(/<br\s*\/?>/gi, " / ")
@@ -458,7 +487,7 @@ function parseGlossaryVolume(filePath, volPrefix, raw) {
         current = null;
         continue;
       }
-      current = { num, heading: cleanInline(m[2]), line: i + 1, contract: "" };
+      current = { num, heading: cleanInline(m[2]), line: i + 1, symptom: "", contract: "" };
       detailsByNum.set(current.num, current);
       continue;
     }
@@ -466,7 +495,10 @@ function parseGlossaryVolume(filePath, volPrefix, raw) {
       current = null;
       continue;
     }
-    if (current && ln.includes("**对 AI 沟通句式**")) {
+    if (current && /\*\*(?:白话触发|白话痛点)\*\*/.test(ln)) {
+      const afterColon = ln.replace(/^.*?\*\*(?:白话触发|白话痛点)\*\*[：:]\s*/, "");
+      current.symptom = cleanInline(afterColon);
+    } else if (current && ln.includes("**对 AI 沟通句式**")) {
       const afterColon = ln.replace(/^.*?\*\*对 AI 沟通句式\*\*[：:]\s*/, "");
       current.contract = cleanInline(afterColon.replace(/^[“"]+|[”"]+$/g, ""));
     } else if (current && !current.contract && ln.includes("**白话含义**")) {
@@ -476,6 +508,21 @@ function parseGlossaryVolume(filePath, volPrefix, raw) {
   }
   for (let num = 1; num <= detailsByNum.size; num++) {
     if (!detailsByNum.has(num)) failures.push(`${filename}: missing glossary detail #${num} (expected 1..${detailsByNum.size})`);
+  }
+
+  // Single-block mode: when every detail declares `- **白话触发**：...` (or no lookup table exists), skip table pairing entirely.
+  const allDetailsHaveInlineSymptom =
+    detailsByNum.size > 0 && [...detailsByNum.values()].every((det) => Boolean(det.symptom));
+  if (allDetailsHaveInlineSymptom && lookupRows.length === 0) {
+    const entries = [];
+    for (let idx = 1; idx <= detailsByNum.size; idx++) {
+      const det = detailsByNum.get(idx);
+      if (!det) continue;
+      const id = `${volPrefix}-${String(idx).padStart(2, "0")}`;
+      const contract = det.contract || "按详版词条约束边界与禁止反模式实施";
+      entries.push(`- \`[${id}]\` | ${det.symptom} | **${det.heading}** | ${contract} | \`${relFromOut}#L${det.line}\``);
+    }
+    return entries;
   }
 
   // Match each detail to one lookup row by Canonical Term tokens.
@@ -628,6 +675,15 @@ function parseGlossaryVolume(filePath, volPrefix, raw) {
           if (detailOperator) score += 4;
           // Scoring bonuses alone cannot qualify a weak-word match.
           else if (matchedAscii && sharedCjk === 0) continue;
+          // Support short pure-CJK terms (e.g. 3-4 chars) whose CJK bigrams match completely.
+          else if (
+            dt.ascii.size === 0 &&
+            rt.ascii.size === 0 &&
+            sharedCjk >= 2 &&
+            sharedCjk === Math.min(dt.cjk.size, rt.cjk.size)
+          ) {
+            score += 4;
+          }
         }
         score += sharedCjk;
         if (score > bestScore) {
